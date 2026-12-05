@@ -190,7 +190,10 @@ describe('log field vocabulary', () => {
 
   it('actually finds the call sites it claims to check', () => {
     // Without this, a regex that matched nothing would report a clean sweep.
-    const apple = readFileSync(join(SRC, 'providers', 'apple.ts'), 'utf8');
+    // The Apple provider is split across providers/apple/; `apple.ts` is only a facade.
+    const apple = sourceFiles(join(SRC, 'providers', 'apple'))
+      .map((file) => readFileSync(file, 'utf8'))
+      .join('\n');
     const calls = logCallArgs(apple);
     const keys = calls.flatMap(fieldKeys);
 
