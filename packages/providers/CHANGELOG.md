@@ -1,5 +1,29 @@
 # @onesub/providers
 
+## 0.5.0
+
+### Minor Changes
+
+- d3da1dc: Google `createOneTimePurchase` refuses a product ID that already exists (`errorType: 'DUPLICATE'`) instead of silently replacing its listings and regional prices through the PATCH upsert. Play API errors now carry `httpStatus`.
+
+## 0.4.4
+
+### Patch Changes
+
+- e3923dc: Fix Google subscription creation to use the supported proration enum and explicit activation, preserving created product IDs and activation errors when setup is incomplete. Configure Apple subscription plan availability and UPFRONT pricing for the selected billing period. Report partial catalog setup rather than claiming every platform is configured.
+
+## 0.4.3
+
+### Patch Changes
+
+- 25f4257: Point each package's `homepage` at https://onesub.pryzm.gg
+
+  npm renders `homepage` as the package's headline link, and every package pointed it at the
+  GitHub repository — the same destination npm already derives from `repository`, so the two
+  links were redundant and neither introduced the project. They now separate: `homepage` goes
+  to the landing page, `repository` still goes to the source. No `repository`, `bugs`, or
+  `files` entry changes, and nothing in the shipped code or type surface is affected.
+
 ## 0.4.2
 
 ### Patch Changes

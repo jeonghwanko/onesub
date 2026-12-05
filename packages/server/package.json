@@ -1,6 +1,6 @@
 {
   "name": "@onesub/server",
-  "version": "0.27.4",
+  "version": "0.28.1",
   "description": "Server-side receipt validation middleware for react-native-iap. Apple StoreKit 2 + Google Play Billing. One line.",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -56,9 +56,9 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@onesub/shared": "0.16.1",
-    "jose": "^6.2.10",
-    "zod": "^4.4.3"
+    "@onesub/shared": "0.17.0",
+    "jose": "^6.2.12",
+    "zod": "^4.6.5"
   },
   "peerDependencies": {
     "@opentelemetry/api": ">=1.7.0",
@@ -82,17 +82,17 @@
     }
   },
   "devDependencies": {
-    "@size-limit/file": "^12.1.0",
+    "@size-limit/file": "^14.1.0",
     "@types/express": "^5.0.6",
     "@types/ioredis-mock": "^8.2.8",
     "@types/node": "^20.19.43",
     "@types/pg": "^8.23.1",
-    "esbuild": "0.27.2",
+    "esbuild": "0.28.2",
     "express": "^5.2.1",
     "ioredis": "^5.0.0",
     "ioredis-mock": "^8.9.0",
     "pg": "^8.23.0",
-    "size-limit": "^12.1.0",
+    "size-limit": "^14.1.0",
     "tsup": "^8.3.5",
     "typescript": "^5.7.0"
   },

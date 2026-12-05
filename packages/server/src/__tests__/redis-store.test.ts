@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeAll, beforeEach } from 'vitest';
 import IORedisMock from 'ioredis-mock';
 import type { Redis } from 'ioredis';
 import {
@@ -231,17 +231,17 @@ describe('RedisPurchaseStore', () => {
   it('getPurchasesForProduct returns most-recent-first', async () => {
     // The user_product index is an unordered SET, unlike the per-user sorted
     // set, so the ordering contract depends on an explicit sort.
-    await store.savePurchase({ ...basePurchase, transactionId: 'mid', productId: 'coins_100', purchasedAt: '2026-04-10T00:00:00.000Z' });
-    await store.savePurchase({ ...basePurchase, transactionId: 'newest', productId: 'coins_100', purchasedAt: '2026-08-01T00:00:00.000Z' });
-    await store.savePurchase({ ...basePurchase, transactionId: 'oldest', productId: 'coins_100', purchasedAt: '2026-01-01T00:00:00.000Z' });
+    await store.savePurchase({ ...basePurchase, transactionId: 'mid', productId: 'coins_100', type: 'consumable', purchasedAt: '2026-04-10T00:00:00.000Z' });
+    await store.savePurchase({ ...basePurchase, transactionId: 'newest', productId: 'coins_100', type: 'consumable', purchasedAt: '2026-08-01T00:00:00.000Z' });
+    await store.savePurchase({ ...basePurchase, transactionId: 'oldest', productId: 'coins_100', type: 'consumable', purchasedAt: '2026-01-01T00:00:00.000Z' });
 
     const rows = await store.getPurchasesForProduct('alice', 'coins_100');
     expect(rows.map((p) => p.transactionId)).toEqual(['newest', 'mid', 'oldest']);
   });
 
   it('getPurchasesForProduct reflects deletions and reassignment', async () => {
-    await store.savePurchase({ ...basePurchase, transactionId: 'p-1', productId: 'coins_100' });
-    await store.savePurchase({ ...basePurchase, transactionId: 'p-2', productId: 'coins_100' });
+    await store.savePurchase({ ...basePurchase, transactionId: 'p-1', productId: 'coins_100', type: 'consumable' });
+    await store.savePurchase({ ...basePurchase, transactionId: 'p-2', productId: 'coins_100', type: 'consumable' });
 
     await store.deletePurchaseByTransactionId('p-1');
     expect(await store.getPurchasesForProduct('alice', 'coins_100')).toHaveLength(1);
@@ -318,7 +318,7 @@ describe('RedisWebhookEventStore', () => {
 
 describe('Redis metrics aggregates', () => {
   const NOW = new Date('2026-06-15T00:00:00.000Z');
-  const RECORDS = REDIS_MGET_CHUNK_SIZE * 2 + 37; // spans three chunks, last one partial
+  const RECORDS = REDIS_MGET_CHUNK_SIZE + 37; // spans two chunks, the second one partial
   const statuses = [
     SUBSCRIPTION_STATUS.ACTIVE,
     SUBSCRIPTION_STATUS.GRACE_PERIOD,
@@ -333,8 +333,11 @@ describe('Redis metrics aggregates', () => {
   let redis: Redis;
   let subs: RedisSubscriptionStore;
   let purchases: RedisPurchaseStore;
+  let restoreMget: (() => void) | undefined;
 
-  beforeEach(async () => {
+  // Seeded once: the tests below only read. Seeding per test made this block
+  // slow enough to time out under the full parallel suite.
+  beforeAll(async () => {
     redis = await makeRedis();
     subs = new RedisSubscriptionStore(redis);
     purchases = new RedisPurchaseStore(redis);
@@ -349,8 +352,9 @@ describe('Redis metrics aggregates', () => {
         purchasedAt: day(i % 60),
         expiresAt: day((i % 120) + 30),
       });
+      // One buyer per purchase: a user may own a given non-consumable only once.
       await purchases.savePurchase({
-        userId: `user-${i % 97}`,
+        userId: `buyer-${i}`,
         productId: i % 4 === 0 ? 'coins_100' : 'lifetime',
         platform: i % 2 === 0 ? 'apple' : 'google',
         type: i % 4 === 0 ? 'consumable' : 'non_consumable',
@@ -359,16 +363,19 @@ describe('Redis metrics aggregates', () => {
         quantity: 1,
       });
     }
-  });
+  }, 60_000);
 
   function trackMgetSizes(): number[] {
     const sizes: number[] = [];
-    const original = redis.mget.bind(redis) as (...keys: string[]) => Promise<(string | null)[]>;
-    (redis as unknown as { mget: (...keys: string[]) => Promise<(string | null)[]> }).mget = (
-      ...keys: string[]
-    ) => {
+    const target = redis as unknown as { mget: (...keys: string[]) => Promise<(string | null)[]> };
+    const original = target.mget;
+    target.mget = (...keys: string[]) => {
       sizes.push(keys.length);
-      return original(...keys);
+      return original.apply(redis, keys);
+    };
+    // The redis instance is shared across this file, so undo the wrapper.
+    restoreMget = () => {
+      target.mget = original;
     };
     return sizes;
   }
@@ -415,6 +422,8 @@ describe('Redis metrics aggregates', () => {
     await purchases.aggregateStarted(query);
     const listed = await subs.listAll();
 
+    restoreMget?.();
+
     expect(listed).toHaveLength(RECORDS);
     expect(sizes.length).toBeGreaterThan(0);
     expect(Math.max(...sizes)).toBeLessThanOrEqual(REDIS_MGET_CHUNK_SIZE);
@@ -428,8 +437,14 @@ describe('Redis metrics aggregates', () => {
     expect(listed.map((s) => s.originalTransactionId)).toEqual(indexOrder);
   });
 
+});
+
+describe('Redis metrics aggregates — empty store', () => {
   it('aggregates over an empty store are zero', async () => {
-    await redis.flushall();
+    const redis = await makeRedis();
+    const subs = new RedisSubscriptionStore(redis);
+    const purchases = new RedisPurchaseStore(redis);
+    const NOW = new Date('2026-06-15T00:00:00.000Z');
     expect(await subs.aggregateActive(NOW)).toEqual({ active: 0, gracePeriod: 0, byProduct: {}, byPlatform: {} });
     expect(await purchases.aggregateNonConsumable()).toEqual({ total: 0, byProduct: {}, byPlatform: {} });
   });

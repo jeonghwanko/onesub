@@ -1,5 +1,45 @@
 # @onesub/cli
 
+## 0.1.51
+
+### Patch Changes
+
+- Updated dependencies [61a72c1]
+  - @onesub/server@0.28.1
+
+## 0.1.50
+
+### Patch Changes
+
+- d3da1dc: `onesub dev` help: `MOCK_NETWORK_ERROR_*` receipts now produce a 503, not a 500.
+- Updated dependencies [d3da1dc]
+- Updated dependencies [d3da1dc]
+  - @onesub/server@0.28.0
+  - @onesub/shared@0.17.0
+
+## 0.1.49
+
+### Patch Changes
+
+- Updated dependencies [39f21e2]
+  - @onesub/server@0.27.6
+
+## 0.1.48
+
+### Patch Changes
+
+- 25f4257: Point each package's `homepage` at https://onesub.pryzm.gg
+
+  npm renders `homepage` as the package's headline link, and every package pointed it at the
+  GitHub repository — the same destination npm already derives from `repository`, so the two
+  links were redundant and neither introduced the project. They now separate: `homepage` goes
+  to the landing page, `repository` still goes to the source. No `repository`, `bugs`, or
+  `files` entry changes, and nothing in the shipped code or type surface is affected.
+
+- Updated dependencies [25f4257]
+  - @onesub/server@0.27.5
+  - @onesub/shared@0.16.2
+
 ## 0.1.47
 
 ### Patch Changes

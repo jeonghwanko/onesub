@@ -1,5 +1,55 @@
 # @onesub/mcp-server
 
+## 0.5.1
+
+### Patch Changes
+
+- 61a72c1: Require zod ^4.6.5.
+
+## 0.5.0
+
+### Minor Changes
+
+- d3da1dc: `onesub_manage_product` deletes only with `confirm: true`. Failed tool calls return `isError: true`. The store-writing tools carry MCP `destructiveHint` / `openWorldHint` annotations. `price` must be a positive integer in the smallest unit. `onesub_setup` / `onesub_add_paywall` generate code for the current SDK package name (`@jeonghwanko/onesub-sdk`), pass the required `userId` prop, and give the server a durable Postgres store.
+
+### Patch Changes
+
+- Updated dependencies [d3da1dc]
+- Updated dependencies [d3da1dc]
+- Updated dependencies [d3da1dc]
+  - @onesub/providers@0.5.0
+  - @onesub/shared@0.17.0
+
+## 0.4.18
+
+### Patch Changes
+
+- e3923dc: Fix Google subscription creation to use the supported proration enum and explicit activation, preserving created product IDs and activation errors when setup is incomplete. Configure Apple subscription plan availability and UPFRONT pricing for the selected billing period. Report partial catalog setup rather than claiming every platform is configured.
+- Updated dependencies [e3923dc]
+  - @onesub/providers@0.4.4
+
+## 0.4.17
+
+### Patch Changes
+
+- a2e1a16: Update @modelcontextprotocol/sdk to ^1.30.0 and zod to ^4.6.2
+
+## 0.4.16
+
+### Patch Changes
+
+- 25f4257: Point each package's `homepage` at https://onesub.pryzm.gg
+
+  npm renders `homepage` as the package's headline link, and every package pointed it at the
+  GitHub repository — the same destination npm already derives from `repository`, so the two
+  links were redundant and neither introduced the project. They now separate: `homepage` goes
+  to the landing page, `repository` still goes to the source. No `repository`, `bugs`, or
+  `files` entry changes, and nothing in the shipped code or type surface is affected.
+
+- Updated dependencies [25f4257]
+  - @onesub/providers@0.4.3
+  - @onesub/shared@0.16.2
+
 ## 0.4.15
 
 ### Patch Changes

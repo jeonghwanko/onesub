@@ -264,8 +264,9 @@ describe('InMemory metrics aggregates', () => {
         expiresAt: new Date(Date.UTC(2026, 4, 1 + (i % 60))).toISOString(),
         willRenew: true,
       });
+      // One buyer per purchase: a user may own a given non-consumable only once.
       await purchaseStore.savePurchase({
-        userId: `u-${i % 7}`,
+        userId: `buyer-${i}`,
         productId: i % 4 === 0 ? 'coins' : 'lifetime',
         platform: i % 2 === 0 ? 'apple' : 'google',
         type: i % 4 === 0 ? 'consumable' : 'non_consumable',

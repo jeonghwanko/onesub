@@ -36,6 +36,9 @@ export type GoogleProductType = 'subscription' | 'consumable' | 'non_consumable'
 export interface CreateSubscriptionResult {
   success: boolean;
   productId?: string;
+  /** Creation can succeed while activation fails. Do not recreate the product. */
+  active?: boolean;
+  activationError?: string;
   /** Currencies from extraRegions that have no known Play region code and were not applied. */
   skippedRegions?: string[];
   error?: string;
@@ -44,6 +47,8 @@ export interface CreateSubscriptionResult {
 export interface CreateOneTimePurchaseResult {
   success: boolean;
   productId?: string;
+  /** 'DUPLICATE' when a product with this ID already exists — nothing was changed. */
+  errorType?: 'DUPLICATE';
   /** Currencies from extraRegions that have no known Play region code and were not applied. */
   skippedRegions?: string[];
   error?: string;
@@ -221,10 +226,16 @@ async function playRequest<T>(token: string, method: string, url: string, body?:
     if (resp.ok && text.trim() === '') return undefined as T;
     let json: T;
     try { json = JSON.parse(text) as T; }
-    catch { throw new Error(`Google Play API ${resp.status}: non-JSON — ${text.slice(0, 200)}`); }
+    catch {
+      const err = new Error(`Google Play API ${resp.status}: non-JSON — ${text.slice(0, 200)}`) as Error & { httpStatus?: number };
+      err.httpStatus = resp.status;
+      throw err;
+    }
     if (!resp.ok) {
       const detail = (json as { error?: { message?: string } }).error?.message ?? `HTTP ${resp.status}`;
-      throw new Error(`Google Play API error — ${detail}`);
+      const err = new Error(`Google Play API error — ${detail}`) as Error & { httpStatus?: number };
+      err.httpStatus = resp.status;
+      throw err;
     }
     return json;
   }
@@ -335,11 +346,10 @@ export async function createSubscription(opts: {
         basePlanId,
         autoRenewingBasePlanType: {
           billingPeriodDuration: billingPeriod,
-          prorationMode: 'CHARGE_ON_NEXT_BILLING_DATE',
+          prorationMode: 'SUBSCRIPTION_PRORATION_MODE_CHARGE_ON_NEXT_BILLING_DATE',
           resubscribeState: 'RESUBSCRIBE_STATE_ACTIVE',
         },
         regionalConfigs: [primaryRegion, ...extraRegionalConfigs],
-        state: 'ACTIVE',
       }],
     };
 
@@ -350,14 +360,23 @@ export async function createSubscription(opts: {
     );
 
     try {
-      await playRequest<Record<string, unknown>>(
+      const activated = await playRequest<GoogleSubscriptionResource>(
         token, 'POST',
         `${ANDROID_BASE}/${pkg}/subscriptions/${encodeURIComponent(opts.productId)}/basePlans/${basePlanId}:activate`,
         {},
       );
-    } catch { /* activation is non-fatal if already active via body */ }
+      if (!activated.basePlans?.some((plan) => plan.basePlanId === basePlanId && plan.state === 'ACTIVE')) {
+        throw new Error(`Activation response did not confirm base plan '${basePlanId}' is ACTIVE. Inspect the existing product before retrying activation.`);
+      }
+    } catch (err) {
+      return {
+        success: true, productId: opts.productId, active: false,
+        activationError: err instanceof Error ? err.message : String(err),
+        ...(skippedRegions.length ? { skippedRegions } : {}),
+      };
+    }
 
-    return { success: true, productId: opts.productId, ...(skippedRegions.length ? { skippedRegions } : {}) };
+    return { success: true, productId: opts.productId, active: true, ...(skippedRegions.length ? { skippedRegions } : {}) };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -407,8 +426,23 @@ export async function createOneTimePurchase(opts: {
       regionalConfigs.push({ regionCode: code, price: toGooglePrice(region.price, region.currency), availability: 'AVAILABLE' });
     }
 
-    // Upsert via PATCH + allowMissing (the onetimeproducts API has no plain POST
-    // create). The single purchase option is left in its default DRAFT state —
+    // The onetimeproducts API has no plain POST create, only an upsert (PATCH +
+    // allowMissing), and that upsert REPLACES listings and every regional price.
+    // So "create" must refuse an existing product, or re-running it silently
+    // overwrites a live product's pricing with just the regions passed here.
+    const productUrl = `${ANDROID_BASE}/${pkg}/onetimeproducts/${encodeURIComponent(opts.productId)}`;
+    try {
+      await playRequest<OneTimeProductResource>(token, 'GET', productUrl);
+      return {
+        success: false,
+        errorType: 'DUPLICATE',
+        error: `Product ID '${opts.productId}' already exists in Google Play. Use update instead of create.`,
+      };
+    } catch (err) {
+      if ((err as { httpStatus?: number }).httpStatus !== 404) throw err;
+    }
+
+    // The single purchase option is left in its default DRAFT state —
     // activation happens in Play Console, matching the tool's documented flow.
     const languageCode = await getDefaultLanguage(token, opts.packageName);
     const body: OneTimeProductResource = {
@@ -424,7 +458,7 @@ export async function createOneTimePurchase(opts: {
 
     await playRequest<OneTimeProductResource>(
       token, 'PATCH',
-      `${ANDROID_BASE}/${pkg}/onetimeproducts/${encodeURIComponent(opts.productId)}` +
+      productUrl +
         `?updateMask=listings,purchaseOptions&regionsVersion.version=${encodeURIComponent(REGIONS_VERSION)}&allowMissing=true`,
       body,
     );
