@@ -1,5 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { InMemorySubscriptionStore, InMemoryPurchaseStore } from '../store.js';
+import {
+  aggregateActiveSubscriptions,
+  aggregateNonConsumablePurchases,
+  aggregateRange,
+  PURCHASES_STARTED,
+  rangeOptions,
+  SUBSCRIPTIONS_EXPIRED,
+  SUBSCRIPTIONS_STARTED,
+} from '../metrics-aggregate.js';
 import type { SubscriptionInfo, PurchaseInfo } from '@onesub/shared';
 
 const makeSub = (overrides?: Partial<SubscriptionInfo>): SubscriptionInfo => ({
@@ -235,5 +244,54 @@ describe('InMemoryPurchaseStore', () => {
     await purchaseStore.savePurchase(makePurchase({ userId: 'a', transactionId: 'only' }));
     expect(await purchaseStore.deletePurchaseByTransactionId('only')).toBe(true);
     expect(await purchaseStore.getPurchasesByUserId('a')).toEqual([]);
+  });
+});
+
+describe('InMemory metrics aggregates', () => {
+  it('equal the reducers over listAll()', async () => {
+    const store = new InMemorySubscriptionStore();
+    const purchaseStore = new InMemoryPurchaseStore();
+    const now = new Date('2026-06-15T00:00:00.000Z');
+    const statuses = ['active', 'grace_period', 'expired', 'canceled'] as const;
+    for (let i = 0; i < 40; i++) {
+      await store.save({
+        originalTransactionId: `tx-${i}`,
+        userId: `u-${i % 7}`,
+        productId: i % 3 === 0 ? 'pro_yearly' : 'pro_monthly',
+        platform: i % 2 === 0 ? 'apple' : 'google',
+        status: statuses[i % 4]!,
+        purchasedAt: new Date(Date.UTC(2026, 3, 1 + (i % 30))).toISOString(),
+        expiresAt: new Date(Date.UTC(2026, 4, 1 + (i % 60))).toISOString(),
+        willRenew: true,
+      });
+      await purchaseStore.savePurchase({
+        userId: `u-${i % 7}`,
+        productId: i % 4 === 0 ? 'coins' : 'lifetime',
+        platform: i % 2 === 0 ? 'apple' : 'google',
+        type: i % 4 === 0 ? 'consumable' : 'non_consumable',
+        transactionId: `p-${i}`,
+        purchasedAt: new Date(Date.UTC(2026, 3, 1 + (i % 30))).toISOString(),
+        quantity: 1,
+      });
+    }
+    const query = {
+      from: new Date('2026-04-05T00:00:00Z'),
+      to: new Date('2026-06-20T00:00:00Z'),
+      groupBy: 'day' as const,
+    };
+    const subs = await store.listAll();
+    const purchases = await purchaseStore.listAll();
+
+    expect(await store.aggregateActive(now)).toEqual(aggregateActiveSubscriptions(subs, now.getTime()));
+    expect(await store.aggregateStarted(query)).toEqual(
+      aggregateRange(subs, rangeOptions(query, SUBSCRIPTIONS_STARTED)),
+    );
+    expect(await store.aggregateExpired(query)).toEqual(
+      aggregateRange(subs, rangeOptions(query, SUBSCRIPTIONS_EXPIRED)),
+    );
+    expect(await purchaseStore.aggregateNonConsumable()).toEqual(aggregateNonConsumablePurchases(purchases));
+    expect(await purchaseStore.aggregateStarted(query)).toEqual(
+      aggregateRange(purchases, rangeOptions(query, PURCHASES_STARTED)),
+    );
   });
 });

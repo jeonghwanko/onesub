@@ -165,9 +165,15 @@ process — the same answer at O(rows), on the event loop.
 
 `PostgresSubscriptionStore` / `PostgresPurchaseStore` implement them as `GROUP BY`,
 so the work is bounded by products × platforms (× days when bucketing) rather than by
-row count. The in-memory and Redis stores deliberately do not: neither has
-server-side grouping to push into, so an implementation there would be the same
-in-process reduction behind a longer interface.
+row count. The in-memory and Redis stores have no server-side grouping to push into,
+so they still reduce in process, but they implement the methods anyway so they never
+materialize the whole table: the in-memory store reduces its own maps without
+copying them, and Redis snapshots the id index once and streams records through the
+`metrics-aggregate.ts` accumulators in `MGET` batches of `REDIS_MGET_CHUNK_SIZE`
+(500). Before that, Redis answered every metrics query with one `MGET` over every
+key — one command that holds the Redis event loop while the entire reply is built.
+`listAll()` and the filtered admin listing use the same chunked read. The
+`listAll()` fallback now only applies to custom stores without the methods.
 
 `packages/server/src/metrics-aggregate.ts` is the executable definition of what the
 numbers mean, for both paths. `postgres-store.test.ts` runs the SQL and the reducer

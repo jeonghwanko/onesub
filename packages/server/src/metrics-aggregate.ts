@@ -9,6 +9,7 @@ import { PURCHASE_TYPE, SUBSCRIPTION_STATUS } from '@onesub/shared';
 import type {
   ActiveSubscriptionAggregate,
   MetricsRangeAggregate,
+  MetricsRangeQuery,
   NonConsumablePurchaseAggregate,
 } from './store.js';
 
@@ -21,12 +22,12 @@ import type {
  * of it was reachable by a test without standing up an HTTP server. Both
  * problems go away when the reduction is a pure function of the records.
  *
- * This is deliberately store-agnostic. Aggregating in the application process
- * still costs one full read per query, which is the remaining scaling limit for
- * large deployments; pushing the aggregation down into SQL requires per-store
- * support and is separate work. What lives here is the semantics every store
- * must agree on, so a pushdown implementation has something to be tested
- * against.
+ * This is deliberately store-agnostic: it is the semantics every store must
+ * agree on. Postgres pushes the same counts down into SQL; the in-memory and
+ * Redis stores feed their records through the accumulators below one at a time
+ * (Redis in bounded `MGET` chunks), so no store has to materialize its whole
+ * table as an array to answer a metrics query. The array reducers are thin
+ * wrappers over the same accumulators, so there is one definition either way.
  */
 
 /** Minimum shape the tallies need. Both `SubscriptionInfo` and `PurchaseInfo` satisfy it. */
@@ -97,16 +98,19 @@ export function emptyDailyBuckets(fromMs: number, toMs: number): MetricsBucket[]
   return out;
 }
 
+/** Incremental form of a reducer: feed records with `add`, read the counts with `result`. */
+export interface MetricsAccumulator<T, R> {
+  add(record: T): void;
+  result(): R;
+}
+
 /**
- * Tally records whose anchor timestamp falls inside the window.
- *
- * Records outside the window, and records rejected by `include`, contribute
- * nothing — not to `total`, not to the distributions, not to a bucket.
+ * Accumulator behind `aggregateRange`. Stores that stream their records (Redis
+ * reads them in chunks) feed this directly instead of building one big array.
  */
-export function aggregateRange<T extends Countable>(
-  records: readonly T[],
+export function createRangeAccumulator<T extends Countable>(
   opts: RangeAggregateOptions<T>,
-): RangeAggregate {
+): MetricsAccumulator<T, RangeAggregate> {
   const byProduct: Record<string, number> = {};
   const byPlatform: Record<string, number> = {};
   let total = 0;
@@ -115,23 +119,41 @@ export function aggregateRange<T extends Countable>(
   // date → index, so bucket assignment stays O(1) per record instead of a scan.
   const bucketIndex = buckets ? new Map(buckets.map((b, i) => [b.date, i])) : null;
 
-  for (const record of records) {
-    if (opts.include && !opts.include(record)) continue;
-    const anchorMs = new Date(opts.anchor(record)).getTime();
-    if (Number.isNaN(anchorMs)) continue;
-    if (anchorMs < opts.fromMs || anchorMs > opts.toMs) continue;
+  return {
+    add(record) {
+      if (opts.include && !opts.include(record)) return;
+      const anchorMs = new Date(opts.anchor(record)).getTime();
+      if (Number.isNaN(anchorMs)) return;
+      if (anchorMs < opts.fromMs || anchorMs > opts.toMs) return;
 
-    total++;
-    bump(byProduct, record.productId);
-    bump(byPlatform, record.platform);
+      total++;
+      bump(byProduct, record.productId);
+      bump(byPlatform, record.platform);
 
-    if (buckets && bucketIndex) {
-      const idx = bucketIndex.get(utcDateKey(anchorMs));
-      if (idx !== undefined) buckets[idx]!.count++;
-    }
-  }
+      if (buckets && bucketIndex) {
+        const idx = bucketIndex.get(utcDateKey(anchorMs));
+        if (idx !== undefined) buckets[idx]!.count++;
+      }
+    },
+    result() {
+      return { total, byProduct, byPlatform, ...(buckets ? { buckets } : {}) };
+    },
+  };
+}
 
-  return { total, byProduct, byPlatform, ...(buckets ? { buckets } : {}) };
+/**
+ * Tally records whose anchor timestamp falls inside the window.
+ *
+ * Records outside the window, and records rejected by `include`, contribute
+ * nothing — not to `total`, not to the distributions, not to a bucket.
+ */
+export function aggregateRange<T extends Countable>(
+  records: Iterable<T>,
+  opts: RangeAggregateOptions<T>,
+): RangeAggregate {
+  const acc = createRangeAccumulator(opts);
+  for (const record of records) acc.add(record);
+  return acc.result();
 }
 
 /** A subscription counts as currently entitled: allowed status AND not yet expired. */
@@ -162,8 +184,8 @@ export function isNonConsumable(purchase: PurchaseInfo): boolean {
  * it answers "where are my paying users", which is not a per-kind question.
  */
 export function aggregateActive(
-  subs: readonly SubscriptionInfo[],
-  purchases: readonly PurchaseInfo[],
+  subs: Iterable<SubscriptionInfo>,
+  purchases: Iterable<PurchaseInfo>,
   nowMs: number,
 ): MetricsActiveResponse {
   return composeActiveResponse(
@@ -180,41 +202,107 @@ export function aggregateActive(
  * have a Postgres subscription store and a custom purchase store.
  */
 export function aggregateActiveSubscriptions(
-  subs: readonly SubscriptionInfo[],
+  subs: Iterable<SubscriptionInfo>,
   nowMs: number,
 ): ActiveSubscriptionAggregate {
+  const acc = createActiveSubscriptionAccumulator(nowMs);
+  for (const sub of subs) acc.add(sub);
+  return acc.result();
+}
+
+/** Accumulator behind `aggregateActiveSubscriptions`. */
+export function createActiveSubscriptionAccumulator(
+  nowMs: number,
+): MetricsAccumulator<SubscriptionInfo, ActiveSubscriptionAggregate> {
   const byProduct: Record<string, number> = {};
   const byPlatform: Record<string, number> = {};
   let active = 0;
   let gracePeriod = 0;
 
-  for (const sub of subs) {
-    if (!isActiveSubscription(sub, nowMs)) continue;
-    active++;
-    if (sub.status === SUBSCRIPTION_STATUS.GRACE_PERIOD) gracePeriod++;
-    bump(byProduct, sub.productId);
-    bump(byPlatform, sub.platform);
-  }
-
-  return { active, gracePeriod, byProduct, byPlatform };
+  return {
+    add(sub) {
+      if (!isActiveSubscription(sub, nowMs)) return;
+      active++;
+      if (sub.status === SUBSCRIPTION_STATUS.GRACE_PERIOD) gracePeriod++;
+      bump(byProduct, sub.productId);
+      bump(byPlatform, sub.platform);
+    },
+    result() {
+      return { active, gracePeriod, byProduct, byPlatform };
+    },
+  };
 }
 
 /** Purchase half of the active snapshot. */
 export function aggregateNonConsumablePurchases(
-  purchases: readonly PurchaseInfo[],
+  purchases: Iterable<PurchaseInfo>,
 ): NonConsumablePurchaseAggregate {
+  const acc = createNonConsumableAccumulator();
+  for (const purchase of purchases) acc.add(purchase);
+  return acc.result();
+}
+
+/** Accumulator behind `aggregateNonConsumablePurchases`. */
+export function createNonConsumableAccumulator(): MetricsAccumulator<
+  PurchaseInfo,
+  NonConsumablePurchaseAggregate
+> {
   const byProduct: Record<string, number> = {};
   const byPlatform: Record<string, number> = {};
   let total = 0;
 
-  for (const purchase of purchases) {
-    if (!isNonConsumable(purchase)) continue;
-    total++;
-    bump(byProduct, purchase.productId);
-    bump(byPlatform, purchase.platform);
-  }
+  return {
+    add(purchase) {
+      if (!isNonConsumable(purchase)) return;
+      total++;
+      bump(byProduct, purchase.productId);
+      bump(byPlatform, purchase.platform);
+    },
+    result() {
+      return { total, byProduct, byPlatform };
+    },
+  };
+}
 
-  return { total, byProduct, byPlatform };
+/**
+ * What each windowed metric counts: which timestamp places a record in the
+ * window, and which records qualify at all. Shared by the route's fallback and
+ * the stores that aggregate in process, so the two cannot disagree.
+ */
+export interface RangeMetricSpec<T> {
+  anchor: (record: T) => string;
+  include?: (record: T) => boolean;
+}
+
+/** `/metrics/started`: every subscription, by `purchasedAt`, whatever its status now. */
+export const SUBSCRIPTIONS_STARTED: RangeMetricSpec<SubscriptionInfo> = {
+  anchor: (sub) => sub.purchasedAt,
+};
+
+/** `/metrics/expired`: currently expired or canceled subscriptions, by `expiresAt`. */
+export const SUBSCRIPTIONS_EXPIRED: RangeMetricSpec<SubscriptionInfo> = {
+  anchor: (sub) => sub.expiresAt,
+  include: isEndedSubscription,
+};
+
+/** `/metrics/purchases/started`: non-consumable purchases, by `purchasedAt`. */
+export const PURCHASES_STARTED: RangeMetricSpec<PurchaseInfo> = {
+  anchor: (purchase) => purchase.purchasedAt,
+  include: isNonConsumable,
+};
+
+/** Combine a store-contract window with a metric spec into reducer options. */
+export function rangeOptions<T>(
+  query: MetricsRangeQuery,
+  spec: RangeMetricSpec<T>,
+): RangeAggregateOptions<T> {
+  return {
+    fromMs: query.from.getTime(),
+    toMs: query.to.getTime(),
+    groupBy: query.groupBy,
+    anchor: spec.anchor,
+    ...(spec.include ? { include: spec.include } : {}),
+  };
 }
 
 /**

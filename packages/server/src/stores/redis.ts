@@ -4,7 +4,21 @@ import type {
   PurchaseStore,
   ListFilteredOptions,
   ListFilteredResult,
+  ActiveSubscriptionAggregate,
+  MetricsRangeAggregate,
+  MetricsRangeQuery,
+  NonConsumablePurchaseAggregate,
 } from '../store.js';
+import {
+  createActiveSubscriptionAccumulator,
+  createNonConsumableAccumulator,
+  createRangeAccumulator,
+  PURCHASES_STARTED,
+  rangeOptions,
+  SUBSCRIPTIONS_EXPIRED,
+  SUBSCRIPTIONS_STARTED,
+  type MetricsAccumulator,
+} from '../metrics-aggregate.js';
 import type { CacheAdapter } from '../cache.js';
 import type { WebhookEventStore } from '../webhook-events.js';
 
@@ -57,6 +71,52 @@ const PUR_TX_PREFIX = 'onesub:purchase:tx:';
 const PUR_USER_PREFIX = 'onesub:purchase:user:';
 const PUR_USER_PRODUCT_PREFIX = 'onesub:purchase:user_product:';
 const PUR_ALL = 'onesub:purchase:all';
+
+/**
+ * Keys per MGET when a store reads its whole keyspace (listAll, metrics,
+ * filtered admin listing). One MGET over every key is a single command that
+ * holds the Redis event loop for as long as it takes to assemble the entire
+ * reply, and builds that reply in memory on both ends at once. Chunking bounds
+ * both by this constant rather than by the table size.
+ */
+export const REDIS_MGET_CHUNK_SIZE = 500;
+
+/**
+ * Read JSON records for `ids` in REDIS_MGET_CHUNK_SIZE batches, preserving
+ * order and skipping ids whose key has since been deleted.
+ */
+async function* mgetJsonChunks<T>(
+  redis: IORedis,
+  prefix: string,
+  ids: readonly string[],
+): AsyncGenerator<T[]> {
+  for (let i = 0; i < ids.length; i += REDIS_MGET_CHUNK_SIZE) {
+    const slice = ids.slice(i, i + REDIS_MGET_CHUNK_SIZE);
+    const raws = await redis.mget(...slice.map((id) => prefix + id));
+    yield raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as T);
+  }
+}
+
+async function mgetJsonAll<T>(redis: IORedis, prefix: string, ids: readonly string[]): Promise<T[]> {
+  const out: T[] = [];
+  for await (const chunk of mgetJsonChunks<T>(redis, prefix, ids)) {
+    for (const record of chunk) out.push(record);
+  }
+  return out;
+}
+
+/** Feed every record for `ids` through an accumulator, one chunk in memory at a time. */
+async function accumulate<T, R>(
+  redis: IORedis,
+  prefix: string,
+  ids: readonly string[],
+  acc: MetricsAccumulator<T, R>,
+): Promise<R> {
+  for await (const chunk of mgetJsonChunks<T>(redis, prefix, ids)) {
+    for (const record of chunk) acc.add(record);
+  }
+  return acc.result();
+}
 
 export class RedisSubscriptionStore implements SubscriptionStore {
   constructor(private readonly redis: IORedis) {}
@@ -116,9 +176,43 @@ export class RedisSubscriptionStore implements SubscriptionStore {
   async listAll(): Promise<SubscriptionInfo[]> {
     // ZREVRANGE on the sorted set gives newest-first order (vs random SMEMBERS).
     const ids = await this.redis.zrevrange(SUB_ALL_SORTED, 0, -1);
-    if (ids.length === 0) return [];
-    const raws = await this.redis.mget(...ids.map((id) => SUB_TX_PREFIX + id));
-    return raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as SubscriptionInfo);
+    return mgetJsonAll<SubscriptionInfo>(this.redis, SUB_TX_PREFIX, ids);
+  }
+
+  // Metrics aggregates. Redis has no GROUP BY to push into, so these still read
+  // every record, but they snapshot the id list once and stream the records
+  // through the shared accumulators in bounded chunks, instead of materializing
+  // the whole table in one MGET reply and one array as listAll() does.
+
+  private allSubscriptionIds(): Promise<string[]> {
+    return this.redis.zrange(SUB_ALL_SORTED, 0, -1);
+  }
+
+  async aggregateActive(now: Date): Promise<ActiveSubscriptionAggregate> {
+    return accumulate(
+      this.redis,
+      SUB_TX_PREFIX,
+      await this.allSubscriptionIds(),
+      createActiveSubscriptionAccumulator(now.getTime()),
+    );
+  }
+
+  async aggregateStarted(query: MetricsRangeQuery): Promise<MetricsRangeAggregate> {
+    return accumulate(
+      this.redis,
+      SUB_TX_PREFIX,
+      await this.allSubscriptionIds(),
+      createRangeAccumulator(rangeOptions(query, SUBSCRIPTIONS_STARTED)),
+    );
+  }
+
+  async aggregateExpired(query: MetricsRangeQuery): Promise<MetricsRangeAggregate> {
+    return accumulate(
+      this.redis,
+      SUB_TX_PREFIX,
+      await this.allSubscriptionIds(),
+      createRangeAccumulator(rangeOptions(query, SUBSCRIPTIONS_EXPIRED)),
+    );
   }
 
   async listFiltered(opts: ListFilteredOptions): Promise<ListFilteredResult> {
@@ -154,8 +248,7 @@ export class RedisSubscriptionStore implements SubscriptionStore {
     // newest-first order. For >100k rows pair with Postgres or Redis Stack.
     const allIds = await this.redis.zrevrange(SUB_ALL_SORTED, 0, -1);
     if (allIds.length === 0) return { items: [], total: 0, limit, offset };
-    const raws = await this.redis.mget(...allIds.map((id) => SUB_TX_PREFIX + id));
-    const all = raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as SubscriptionInfo);
+    const all = await mgetJsonAll<SubscriptionInfo>(this.redis, SUB_TX_PREFIX, allIds);
     const filtered = all.filter((s) => {
       if (opts.status && s.status !== opts.status) return false;
       if (opts.productId && s.productId !== opts.productId) return false;
@@ -296,9 +389,25 @@ export class RedisPurchaseStore implements PurchaseStore {
 
   async listAll(): Promise<PurchaseInfo[]> {
     const ids = await this.redis.smembers(PUR_ALL);
-    if (ids.length === 0) return [];
-    const raws = await this.redis.mget(...ids.map((id) => PUR_TX_PREFIX + id));
-    return raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as PurchaseInfo);
+    return mgetJsonAll<PurchaseInfo>(this.redis, PUR_TX_PREFIX, ids);
+  }
+
+  async aggregateNonConsumable(): Promise<NonConsumablePurchaseAggregate> {
+    return accumulate(
+      this.redis,
+      PUR_TX_PREFIX,
+      await this.redis.smembers(PUR_ALL),
+      createNonConsumableAccumulator(),
+    );
+  }
+
+  async aggregateStarted(query: MetricsRangeQuery): Promise<MetricsRangeAggregate> {
+    return accumulate(
+      this.redis,
+      PUR_TX_PREFIX,
+      await this.redis.smembers(PUR_ALL),
+      createRangeAccumulator(rangeOptions(query, PURCHASES_STARTED)),
+    );
   }
 }
 
