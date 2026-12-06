@@ -19,9 +19,12 @@ import {
   aggregateNonConsumablePurchases,
   aggregateRange,
   composeActiveResponse,
-  isEndedSubscription,
-  isNonConsumable,
+  PURCHASES_STARTED,
+  SUBSCRIPTIONS_EXPIRED,
+  SUBSCRIPTIONS_STARTED,
+  rangeOptions,
   type RangeAggregate,
+  type RangeMetricSpec,
 } from '../metrics-aggregate.js';
 import { createMetricsCache } from '../metrics-cache.js';
 
@@ -41,14 +44,16 @@ export const DEFAULT_METRICS_CACHE_TTL_SECONDS = 30;
  * Aggregation strategy, in order of preference:
  *
  *   1. The store's own aggregate (`aggregateActive`, `aggregateStarted`,
- *      `aggregateExpired`, `aggregateNonConsumable`) when it has one. Postgres
- *      answers with a `GROUP BY`, so the work is bounded by
- *      products × platforms × days rather than by row count.
+ *      `aggregateExpired`, `aggregateNonConsumable`) when it has one. All three
+ *      built-in stores implement them. Postgres answers with a `GROUP BY`, so
+ *      the work is bounded by products × platforms × days rather than by row
+ *      count. The in-memory store reduces its own maps without copying them, and
+ *      Redis streams records through the accumulators in bounded `MGET` chunks
+ *      instead of one `MGET` of every key.
  *   2. Otherwise `listAll()` plus the in-memory reduction in
- *      `metrics-aggregate.ts` — the same answer at O(rows), on the event loop.
- *      That is the path for the in-memory and Redis stores, which have no
- *      server-side grouping to push into, and for custom stores that predate the
- *      optional methods.
+ *      `metrics-aggregate.ts` — the same answer at O(rows), with the whole table
+ *      materialized at once. That is the path only for custom stores that
+ *      predate the optional methods.
  *
  * `metrics-aggregate.ts` is the definition of what these numbers mean either
  * way; `postgres-store.test.ts` runs both paths over the same rows and asserts
@@ -157,15 +162,13 @@ export function createMetricsRouter(
   function windowed<T extends { productId: string; platform: string }>(
     name: string,
     /**
-     * The store's own SQL aggregate, when it has one. Absent — a custom store, or
-     * in-memory / Redis, where a `GROUP BY` does not exist — and the route reads
-     * every row and reduces via `load`/`anchor`/`include` instead. Same answer,
-     * O(rows) instead of O(products × platforms × days).
+     * The store's own aggregate, when it has one — every built-in store does.
+     * Absent only for a custom store; then the route reads every row and
+     * reduces via `spec` instead. Same answer, O(rows) in one array.
      */
-    sqlAggregate: ((query: MetricsRangeQuery) => Promise<RangeAggregate>) | undefined,
+    storeAggregate: ((query: MetricsRangeQuery) => Promise<RangeAggregate>) | undefined,
     load: () => Promise<readonly T[]>,
-    anchor: (record: T) => string,
-    include?: (record: T) => boolean,
+    spec: RangeMetricSpec<T>,
   ) {
     return async (req: Request, res: Response): Promise<void> => {
       const range = parseRange(req);
@@ -182,20 +185,13 @@ export function createMetricsRouter(
             range.groupBy,
           ],
           async () => {
-            if (sqlAggregate) {
-              return sqlAggregate({
-                from: new Date(range.fromMs),
-                to: new Date(range.toMs),
-                groupBy: range.groupBy,
-              });
-            }
-            return aggregateRange(await load(), {
-              fromMs: range.fromMs,
-              toMs: range.toMs,
+            const query: MetricsRangeQuery = {
+              from: new Date(range.fromMs),
+              to: new Date(range.toMs),
               groupBy: range.groupBy,
-              anchor,
-              ...(include ? { include } : {}),
-            });
+            };
+            if (storeAggregate) return storeAggregate(query);
+            return aggregateRange(await load(), rangeOptions(query, spec));
           },
         );
 
@@ -219,9 +215,9 @@ export function createMetricsRouter(
     ROUTES.METRICS_STARTED,
     windowed<SubscriptionInfo>(
       'started',
-      store.aggregateStarted?.bind(store),
+      store.aggregateStarted && ((query) => store.aggregateStarted!(query)),
       () => store.listAll(),
-      (sub) => sub.purchasedAt,
+      SUBSCRIPTIONS_STARTED,
     ),
   );
 
@@ -233,10 +229,9 @@ export function createMetricsRouter(
     ROUTES.METRICS_EXPIRED,
     windowed<SubscriptionInfo>(
       'expired',
-      store.aggregateExpired?.bind(store),
+      store.aggregateExpired && ((query) => store.aggregateExpired!(query)),
       () => store.listAll(),
-      (sub) => sub.expiresAt,
-      isEndedSubscription,
+      SUBSCRIPTIONS_EXPIRED,
     ),
   );
 
@@ -252,10 +247,9 @@ export function createMetricsRouter(
     ROUTES.METRICS_PURCHASES_STARTED,
     windowed<PurchaseInfo>(
       'purchases-started',
-      purchaseStore.aggregateStarted?.bind(purchaseStore),
+      purchaseStore.aggregateStarted && ((query) => purchaseStore.aggregateStarted!(query)),
       () => purchaseStore.listAll(),
-      (purchase) => purchase.purchasedAt,
-      isNonConsumable,
+      PURCHASES_STARTED,
     ),
   );
 
