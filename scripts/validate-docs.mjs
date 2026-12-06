@@ -210,7 +210,41 @@ async function validateCliCommands() {
   return compareSets('CLI commands', registered, documented);
 }
 
+// The default changelog formatter (@changesets/changelog-git) indents every line
+// of a changeset summary after the first by two spaces — blank lines included.
+// A blank line between paragraphs therefore becomes "  " in the generated
+// CHANGELOG.md, and the trailing-whitespace rule above fails the release PR,
+// after the changeset has already merged. Catch it on the PR that adds it.
+async function validateChangesets() {
+  const directory = join(root, '.changeset');
+  if (!existsSync(directory)) return 0;
+  let count = 0;
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.md') || entry.name === 'README.md') continue;
+    count++;
+    const path = join(directory, entry.name);
+    const text = (await readFile(path, 'utf8')).replace(/\r/gu, '');
+    const frontmatter = /^---\n[\s\S]*?\n---\n/u.exec(text);
+    if (!frontmatter) {
+      failures.push(`${displayPath(path)}:1 changeset has no frontmatter`);
+      continue;
+    }
+    const body = text.slice(frontmatter[0].length);
+    const summary = body.trim();
+    const blank = /\n[ \t]*\n/u.exec(summary);
+    if (blank) {
+      const offset = frontmatter[0].length + body.indexOf(summary) + blank.index + 1;
+      failures.push(
+        `${displayPath(path)}:${lineNumberAt(text, offset)} blank line in changeset summary ` +
+        '(the changelog formatter turns it into trailing whitespace; keep the summary to one paragraph)',
+      );
+    }
+  }
+  return count;
+}
+
 const markdownFiles = await collectMarkdown(root);
+const changesetCount = await validateChangesets();
 await Promise.all(markdownFiles.map(validateMarkdown));
 const workspaceCount = await validateWorkspaceMap();
 const mcpToolCount = await validateMcpTools();
@@ -225,5 +259,6 @@ if (failures.length) {
 
 console.log(
   `Documentation OK: ${markdownFiles.length} Markdown files, ${workspaceCount} workspaces, ` +
-  `${mcpToolCount} MCP tools, ${cliCommandCount} CLI commands, ${routeCount} server routes.`,
+  `${mcpToolCount} MCP tools, ${cliCommandCount} CLI commands, ${routeCount} server routes, ` +
+  `${changesetCount} pending changesets.`,
 );

@@ -100,7 +100,8 @@ npm run changeset
 
 - Pick the affected package(s).
 - Pick the bump type — `patch` / `minor` / `major`.
-- Write a one-line summary; it becomes the CHANGELOG entry.
+- Write the summary as a single paragraph; it becomes the CHANGELOG entry. A blank line inside it
+  turns into trailing whitespace in the generated `CHANGELOG.md`, so `npm run docs:check` rejects it.
 - Commit the generated `.changeset/*.md` file with your PR.
 
 On merge to `master`, the `Release` workflow opens a **"Version Packages"** PR that consumes the pending changesets, bumps versions, and updates CHANGELOGs. Merging that PR publishes to npm.

@@ -15,7 +15,7 @@ npm run changeset
   - **patch** — bug fixes, internal refactors, no API change
   - **minor** — new features, additive API, non-breaking
   - **major** — breaking change (also add an entry to `docs/MIGRATION.md`)
-- Write a one-line summary — this becomes the CHANGELOG entry.
+- Write the summary as a single paragraph — this becomes the CHANGELOG entry. No blank lines: the changelog formatter indents them into trailing whitespace, and `npm run docs:check` rejects them.
 
 Commit the generated `.changeset/*.md` file with your PR.
 

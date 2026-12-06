@@ -323,7 +323,9 @@ the download against the release's `SHA512-SUMS.txt`, starts `onesub dev`, and r
 npm run docs:check
 ```
 
-This validates local Markdown links and referenced file paths, trailing whitespace, npm workspace
+This validates local Markdown links and referenced file paths, trailing whitespace, pending
+changesets whose summary has a blank line (it would become trailing whitespace in the generated
+`CHANGELOG.md` on the release PR), npm workspace
 coverage in `AGENTS.md`, MCP tool documentation, CLI command documentation, and the route list in
 `packages/server/README.md` against `packages/server/src/openapi.ts` — which `openapi.test.ts` in turn
 holds to the actually mounted routers. It requires no network access and no dependency install.
