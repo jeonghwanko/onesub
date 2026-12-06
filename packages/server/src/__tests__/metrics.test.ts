@@ -83,6 +83,35 @@ function countCalls<T extends object, K extends keyof T>(target: T, method: K): 
   return () => calls;
 }
 
+/**
+ * Count every way the route can read a subscription store for metrics: the
+ * full-table fallback and the store's own aggregates. The in-memory store
+ * implements the aggregates, so caching is observed through them.
+ */
+function countStoreReads(store: SubscriptionStore): () => number {
+  const counters = (
+    ['listAll', 'aggregateActive', 'aggregateStarted', 'aggregateExpired'] as const
+  )
+    .filter((method) => typeof store[method] === 'function')
+    .map((method) => countCalls(store, method));
+  return () => counters.reduce((n, read) => n + read(), 0);
+}
+
+/**
+ * A store with only the required interface: no optional aggregates. Stands in
+ * for a custom store written before the aggregates existed.
+ */
+function withoutAggregates(inner: InMemorySubscriptionStore): SubscriptionStore {
+  return {
+    save: (s) => inner.save(s),
+    getByUserId: (u) => inner.getByUserId(u),
+    getByTransactionId: (t) => inner.getByTransactionId(t),
+    getAllByUserId: (u) => inner.getAllByUserId(u),
+    listAll: () => inner.listAll(),
+    listFiltered: (o) => inner.listFiltered(o),
+  };
+}
+
 function buildServer(opts: {
   adminSecret?: string;
   subs?: SubscriptionInfo[];
@@ -560,7 +589,7 @@ describe('Metrics response caching', () => {
   it('answers repeat requests without re-reading the store', async () => {
     const { store, server } = buildServer({ adminSecret: SECRET });
     await store.save(sub({ userId: 'a', originalTransactionId: 't1' }));
-    const reads = countCalls(store, 'listAll');
+    const reads = countStoreReads(store);
 
     for (let i = 0; i < 5; i++) {
       const resp = await server.get<MetricsActiveResponse>('/onesub/metrics/active', AUTH);
@@ -573,7 +602,7 @@ describe('Metrics response caching', () => {
   it('caches each endpoint separately', async () => {
     const { store, server } = buildServer({ adminSecret: SECRET });
     await store.save(sub({ userId: 'a', purchasedAt: '2026-04-10T00:00:00Z', originalTransactionId: 't1' }));
-    const reads = countCalls(store, 'listAll');
+    const reads = countStoreReads(store);
 
     const range = 'from=2026-04-01T00:00:00Z&to=2026-04-30T00:00:00Z';
     await server.get(`/onesub/metrics/started?${range}`, AUTH);
@@ -623,7 +652,7 @@ describe('Metrics response caching', () => {
   it('reads the store on every request when the TTL is 0', async () => {
     const { store, server } = buildServer({ adminSecret: SECRET, metricsCacheTtlSeconds: 0 });
     await store.save(sub({ userId: 'a', originalTransactionId: 't1' }));
-    const reads = countCalls(store, 'listAll');
+    const reads = countStoreReads(store);
 
     await server.get('/onesub/metrics/active', AUTH);
     await server.get('/onesub/metrics/active', AUTH);
@@ -672,17 +701,47 @@ describe('Metrics response caching', () => {
   });
 
   it('falls back to reading rows when the store has no aggregate', async () => {
-    // The in-memory store deliberately implements none of them — there is no
-    // server-side grouping to push into — so the route must still work.
-    const { store, server } = buildServer({ adminSecret: SECRET, metricsCacheTtlSeconds: 0 });
-    expect((store as SubscriptionStore).aggregateActive).toBeUndefined();
+    // A custom store that predates the optional aggregates must still work: the
+    // route reads every row and reduces in process.
+    const store = withoutAggregates(new InMemorySubscriptionStore());
+    expect(store.aggregateActive).toBeUndefined();
     await store.save(sub({ userId: 'a', originalTransactionId: 't1' }));
+    const app = express();
+    app.use(
+      createOneSubMiddleware({
+        apple: { bundleId: 'com.example.app', skipJwsVerification: true },
+        database: { url: '' },
+        adminSecret: SECRET,
+        metricsCacheTtlSeconds: 0,
+        store,
+        purchaseStore: new InMemoryPurchaseStore(),
+      }),
+    );
+    const server = spinUp(app);
     const fullReads = countCalls(store, 'listAll');
 
     const resp = await server.get<MetricsActiveResponse>('/onesub/metrics/active', AUTH);
 
     expect(resp.body.activeSubscriptions).toBe(1);
     expect(fullReads()).toBe(1);
+  });
+
+  it('built-in stores answer from their own aggregate, never listAll', async () => {
+    const { store, purchaseStore, server } = buildServer({ adminSecret: SECRET, metricsCacheTtlSeconds: 0 });
+    await store.save(sub({ userId: 'a', purchasedAt: '2026-04-10T00:00:00Z', originalTransactionId: 't1' }));
+    const subFullReads = countCalls(store, 'listAll');
+    const purchaseFullReads = countCalls(purchaseStore, 'listAll');
+
+    const range = 'from=2026-04-01T00:00:00Z&to=2026-04-30T00:00:00Z';
+    const active = await server.get<MetricsActiveResponse>('/onesub/metrics/active', AUTH);
+    const started = await server.get<MetricsCountResponse>(`/onesub/metrics/started?${range}`, AUTH);
+    await server.get(`/onesub/metrics/expired?${range}`, AUTH);
+    await server.get(`/onesub/metrics/purchases/started?${range}`, AUTH);
+
+    expect(active.body.activeSubscriptions).toBe(1);
+    expect(started.body.total).toBe(1);
+    expect(subFullReads()).toBe(0);
+    expect(purchaseFullReads()).toBe(0);
   });
 
   it('with the TTL disabled, a newly saved record shows up immediately', async () => {

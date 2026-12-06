@@ -55,7 +55,7 @@ verify contents against the source before quoting them.
 | Routes | `packages/server/src/routes/` — `validate.ts`, `status.ts`, `purchase.ts`, `admin.ts`, `entitlements.ts`, `metrics.ts`, `apple-offer.ts`, `webhook-apple.ts`, `webhook-google.ts`, `webhook.ts` |
 | Admin-secret comparison | `packages/server/src/routes/secret-compare.ts` |
 | Sandbox-only entitlement overrides (process-local, never persisted) | `packages/server/src/test-overrides.ts` |
-| Providers (Apple, Google, mock) | `packages/server/src/providers/` |
+| Providers (Apple, Google, mock) | `packages/server/src/providers/` — `apple.ts` and `google.ts` are re-export facades; implementation is under `apple/` (`jws.ts` chain/JWS verification, `transaction.ts` payload types and status, `receipts.ts` receipt/notification decoding, `api-jwt.ts` + `server-api.ts` App Store Server API, `offers.ts`) and `google/` (`errors.ts`, `types.ts`, `auth.ts` OAuth tokens, `api.ts` Play API calls, `receipts.ts`, `notifications.ts`). Import from the facades |
 | Stores | `packages/server/src/store.ts` (in-memory), `packages/server/src/stores/postgres.ts`, `stores/redis.ts`, `stores/schema.ts` (DDL constants) |
 | SQL schema shipped to users | `packages/server/sql/schema.sql` (parity-tested against `stores/schema.ts`) |
 | OpenAPI spec | `packages/server/src/openapi.ts` (parity-tested against mounted routers) |

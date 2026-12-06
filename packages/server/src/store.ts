@@ -1,5 +1,14 @@
 import { isStaleSnapshot } from './lifecycle.js';
 import type { SubscriptionInfo, PurchaseInfo, SubscriptionStatus, Platform } from '@onesub/shared';
+import {
+  aggregateActiveSubscriptions,
+  aggregateNonConsumablePurchases,
+  aggregateRange,
+  PURCHASES_STARTED,
+  rangeOptions,
+  SUBSCRIPTIONS_EXPIRED,
+  SUBSCRIPTIONS_STARTED,
+} from './metrics-aggregate.js';
 
 /** Filter options for SubscriptionStore.listFiltered. All fields optional. */
 export interface ListFilteredOptions {
@@ -29,7 +38,10 @@ export interface ListFilteredResult {
 // compute them itself — `GROUP BY` in SQL — spares the process reading every
 // row and reducing it on the event loop. These methods are OPTIONAL: a store
 // without them falls back to `listAll()` plus the in-memory reduction in
-// `metrics-aggregate.ts`, which is the same answer at O(rows) cost.
+// `metrics-aggregate.ts`, which is the same answer at O(rows) cost with the
+// whole table materialized as one array. All three built-in stores implement
+// them; the in-memory and Redis stores feed their records through the
+// `metrics-aggregate.ts` accumulators without building that array.
 //
 // `metrics-aggregate.ts` is the executable definition of these shapes. Any
 // SQL implementation has to reproduce it exactly, including the UTC calendar-day
@@ -204,6 +216,21 @@ export class InMemorySubscriptionStore implements SubscriptionStore {
 
   async listAll(): Promise<SubscriptionInfo[]> {
     return [...this.byTransactionId.values()];
+  }
+
+  // Metrics aggregates reduce the map directly: same answer as reducing
+  // listAll(), without copying every record into a new array first.
+
+  async aggregateActive(now: Date): Promise<ActiveSubscriptionAggregate> {
+    return aggregateActiveSubscriptions(this.byTransactionId.values(), now.getTime());
+  }
+
+  async aggregateStarted(query: MetricsRangeQuery): Promise<MetricsRangeAggregate> {
+    return aggregateRange(this.byTransactionId.values(), rangeOptions(query, SUBSCRIPTIONS_STARTED));
+  }
+
+  async aggregateExpired(query: MetricsRangeQuery): Promise<MetricsRangeAggregate> {
+    return aggregateRange(this.byTransactionId.values(), rangeOptions(query, SUBSCRIPTIONS_EXPIRED));
   }
 
   async listFiltered(opts: ListFilteredOptions): Promise<ListFilteredResult> {
@@ -418,6 +445,14 @@ export class InMemoryPurchaseStore implements PurchaseStore {
 
   async listAll(): Promise<PurchaseInfo[]> {
     return [...this.byTransactionId.values()];
+  }
+
+  async aggregateNonConsumable(): Promise<NonConsumablePurchaseAggregate> {
+    return aggregateNonConsumablePurchases(this.byTransactionId.values());
+  }
+
+  async aggregateStarted(query: MetricsRangeQuery): Promise<MetricsRangeAggregate> {
+    return aggregateRange(this.byTransactionId.values(), rangeOptions(query, PURCHASES_STARTED));
   }
 
   async deletePurchaseByTransactionId(transactionId: string): Promise<boolean> {
