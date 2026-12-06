@@ -1,0 +1,61 @@
+name: Godot addon tests
+
+# Manual-dispatch only: never runs on a push, pull request or schedule, and is not a release gate.
+# Trigger it from the Actions UI (or `gh workflow run godot.yml`) when touching packages/godot.
+# It runs packages/godot/tests headless against `onesub dev`. ONESUB_GODOT_REQUIRE_SERVER=1 makes an
+# unreachable server fail the run; without it the suite would SKIP to green.
+on:
+  workflow_dispatch:
+    inputs:
+      godot_version:
+        description: 'Godot release tag (from github.com/godotengine/godot/releases)'
+        required: true
+        default: '4.7.2-stable'
+
+permissions:
+  contents: read
+
+jobs:
+  godot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GODOT_VERSION: ${{ inputs.godot_version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+      - name: Install dependencies
+        run: corepack npm ci
+      - name: Build the dev server (shared -> server -> cli)
+        run: |
+          corepack npm run build -w @onesub/shared
+          corepack npm run build -w @onesub/server
+          corepack npm run build -w @onesub/cli
+      - name: Download Godot and verify its checksum
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
+          zip="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
+          curl -fsSL -o "$zip" "$base/$zip"
+          curl -fsSL -o SHA512-SUMS.txt "$base/SHA512-SUMS.txt"
+          grep " ${zip}\$" SHA512-SUMS.txt | sha512sum -c -
+          unzip -q "$zip"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Start onesub dev (mock providers)
+        run: |
+          node packages/cli/dist/index.js dev --port 4100 > "$RUNNER_TEMP/onesub-dev.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -fs http://127.0.0.1:4100/health > /dev/null && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/onesub-dev.log"
+          exit 1
+      - name: Import the Godot project (registers the addon's classes)
+        run: '"$GODOT" --headless --path packages/godot --import'
+      - name: Run the Godot suite
+        run: '"$GODOT" --headless --path packages/godot'
+        env:
+          ONESUB_GODOT_REQUIRE_SERVER: '1'

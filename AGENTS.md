@@ -33,13 +33,15 @@ copy Pro sources into this repository. See `docs/UNITY-PRO.md` for the compatibi
 | `packages/dashboard` | Private npm workspace for the self-hosted Next.js operations dashboard; shipped as a Docker image |
 | `packages/unity` | `com.onesub.unity`: public Unity 2022.3+ purchasing and server-validation Core package |
 | `packages/unity-platform-services` | Optional Unity sharing, review, leaderboard, and authentication helpers; not part of purchasing Core |
+| `packages/godot` | Pure-GDScript Godot 4 addon (`addons/onesub`): validates purchases from an existing billing plugin through adapters and finishes them only after an entitled answer. `project.godot` and `tests/` are a headless test harness, not part of the addon. Not an npm workspace and ships no native code |
 | `examples` | Runnable server and Expo examples. Not npm workspaces, but inside this checkout they still resolve `@onesub/server` through the root `node_modules` symlink to `packages/server` — so they do exercise your local build. The version pin in their own `package.json` only applies to a standalone copy |
 | `bench` | k6 status/webhook load tests, run by the scheduled `bench` workflow |
 | `scripts` | Dependency-free repository checks such as `validate-docs.mjs` and `validate-package-contents.mjs` |
 | `docs` | Architecture, security, deployment, migration, receipt-error, and Unity boundary documentation |
 | `site` | Source of the static landing page at `onesub.pryzm.gg`. One self-contained `index.html`, no build step. Deliberately not an npm workspace. **This repository does not deploy it** — the page is copied into `findthem/apps/web/onesub/` and shipped by that repository's CI to a shared EC2/nginx host; see `site/README.md` |
 
-The two Unity packages are UPM packages, not npm workspaces. `validate-unity-packages.ps1` lives at
+The two Unity packages are UPM packages, not npm workspaces; `packages/godot` is a copy-in Godot
+addon, not a workspace either. `validate-unity-packages.ps1` lives at
 the repository root, not under `scripts`.
 
 ## Source Map
@@ -339,6 +341,7 @@ on a push to `master`, then opens/updates the Changesets version PR or publishes
 | `docker-dashboard.yml` | push to `master` touching `packages/dashboard/**`, `packages/shared/**`, the root `package.json` / `package-lock.json`, or `tsconfig.base.json` (also manual) | Builds and publishes the dashboard Docker image |
 | `e2e.yml` | manual dispatch only | Real Apple/Google sandbox round-trips; needs shared secrets, so it cannot run on a PR |
 | `bench.yml` | weekly schedule (also manual) | k6 status/webhook load tests from `bench/` |
+| `godot.yml` | manual dispatch only | Downloads Godot, runs `packages/godot/tests` headless against `onesub dev` |
 
 If a change needs real sandbox coverage, say so in the PR description and ask a maintainer to dispatch
 `e2e.yml` — you cannot validate that path locally.
@@ -362,6 +365,7 @@ If a change needs real sandbox coverage, say so in the PR description and ask a 
    | `stores/postgres.ts` or `sql/schema.sql` | the above plus `postgres-store.test.ts` **with a real `DATABASE_URL`** — it skips silently without one |
    | `packages/dashboard` | the four dashboard commands under Commands |
    | `packages/unity*` | `pwsh ./validate-unity-packages.ps1` |
+   | `packages/godot` | the Godot suite in `docs/TESTING.md` locally, or dispatch `godot.yml` (never runs on its own) |
    | Any `.md` | `npm run docs:check` |
    | Anything cross-package | the full CI gate set above |
 
@@ -418,7 +422,7 @@ Each fact has one owner. Link to the owner rather than restating it.
 | `docs/LOCAL-DEVELOPMENT.md` | Clean-clone setup and local services |
 | `docs/CONFIGURATION.md` | Every `OneSubServerConfig` field, SDK, multi-app, and environment config |
 | `docs/DEPLOYMENT.md` | Production topology, durable infrastructure, operations, recovery |
-| `docs/TESTING.md` | Test suites, mock receipts, E2E, dashboard, docs, Unity checks, CI parity |
+| `docs/TESTING.md` | Test suites, mock receipts, E2E, dashboard, docs, Unity and Godot checks, CI parity |
 | `docs/POSTGRES.md` | Postgres schema, indexing, initialization, read replicas |
 | `docs/SECURITY.md` | Trust boundaries, credential handling, verification, vulnerability reporting |
 | `docs/RECEIPT-ERRORS.md` | Every `ONESUB_ERROR_CODE` with cause and fix |
@@ -426,6 +430,7 @@ Each fact has one owner. Link to the owner rather than restating it.
 | `docs/MIGRATE-FROM-REVENUECAT.md` | Moving an app and its data off RevenueCat |
 | `docs/UNITY-INTEGRATION.md` | Unity Core installation, runtime flow, events, host responsibilities |
 | `docs/UNITY-PRO.md` | The Core/Pro boundary |
+| `docs/GODOT-INTEGRATION.md` | Godot addon runtime flow, adapters, supported billing plugins, host responsibilities |
 | `packages/server/README.md` | The canonical route list (`docs:check`-enforced) and middleware API |
 | `packages/shared/README.md` | Lifecycle states and the `active` formula |
 | `packages/mcp-server/README.md` | The MCP tool catalog (`docs:check`-enforced) |
