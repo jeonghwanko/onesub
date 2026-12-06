@@ -1,7 +1,22 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeAll, beforeEach } from 'vitest';
 import IORedisMock from 'ioredis-mock';
 import type { Redis } from 'ioredis';
-import { RedisSubscriptionStore, RedisPurchaseStore, RedisCacheAdapter, RedisWebhookEventStore } from '../stores/redis.js';
+import {
+  RedisSubscriptionStore,
+  RedisPurchaseStore,
+  RedisCacheAdapter,
+  RedisWebhookEventStore,
+  REDIS_MGET_CHUNK_SIZE,
+} from '../stores/redis.js';
+import {
+  aggregateActiveSubscriptions,
+  aggregateNonConsumablePurchases,
+  aggregateRange,
+  PURCHASES_STARTED,
+  rangeOptions,
+  SUBSCRIPTIONS_EXPIRED,
+  SUBSCRIPTIONS_STARTED,
+} from '../metrics-aggregate.js';
 import { SUBSCRIPTION_STATUS } from '@onesub/shared';
 import type { SubscriptionInfo, PurchaseInfo } from '@onesub/shared';
 
@@ -289,5 +304,148 @@ describe('RedisWebhookEventStore', () => {
     expect(await store.markIfNew('google', 'msg-1')).toBe(true);
     expect(await store.markIfNew('google', 'msg-2')).toBe(true);
     expect(await store.markIfNew('google', 'msg-1')).toBe(false);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Metrics aggregates
+//
+// The Redis aggregates stream records through the same accumulators that back
+// the array reducers, in bounded MGET chunks. They must give exactly the answer
+// the reducers give over listAll(), and must never issue an MGET larger than
+// one chunk — which is the point of having them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('Redis metrics aggregates', () => {
+  const NOW = new Date('2026-06-15T00:00:00.000Z');
+  const RECORDS = REDIS_MGET_CHUNK_SIZE + 37; // spans two chunks, the second one partial
+  const statuses = [
+    SUBSCRIPTION_STATUS.ACTIVE,
+    SUBSCRIPTION_STATUS.GRACE_PERIOD,
+    SUBSCRIPTION_STATUS.EXPIRED,
+    SUBSCRIPTION_STATUS.CANCELED,
+  ] as const;
+
+  function day(offset: number): string {
+    return new Date(Date.UTC(2026, 3, 1) + offset * 86_400_000).toISOString();
+  }
+
+  let redis: Redis;
+  let subs: RedisSubscriptionStore;
+  let purchases: RedisPurchaseStore;
+  let restoreMget: (() => void) | undefined;
+
+  // Seeded once: the tests below only read. Seeding per test made this block
+  // slow enough to time out under the full parallel suite.
+  beforeAll(async () => {
+    redis = await makeRedis();
+    subs = new RedisSubscriptionStore(redis);
+    purchases = new RedisPurchaseStore(redis);
+    for (let i = 0; i < RECORDS; i++) {
+      await subs.save({
+        ...baseSub,
+        originalTransactionId: `tx-${i}`,
+        userId: `user-${i % 97}`,
+        productId: i % 3 === 0 ? 'pro_yearly' : 'pro_monthly',
+        platform: i % 2 === 0 ? 'apple' : 'google',
+        status: statuses[i % statuses.length]!,
+        purchasedAt: day(i % 60),
+        expiresAt: day((i % 120) + 30),
+      });
+      // One buyer per purchase: a user may own a given non-consumable only once.
+      await purchases.savePurchase({
+        userId: `buyer-${i}`,
+        productId: i % 4 === 0 ? 'coins_100' : 'lifetime',
+        platform: i % 2 === 0 ? 'apple' : 'google',
+        type: i % 4 === 0 ? 'consumable' : 'non_consumable',
+        transactionId: `ptx-${i}`,
+        purchasedAt: day(i % 45),
+        quantity: 1,
+      });
+    }
+  }, 60_000);
+
+  function trackMgetSizes(): number[] {
+    const sizes: number[] = [];
+    const target = redis as unknown as { mget: (...keys: string[]) => Promise<(string | null)[]> };
+    const original = target.mget;
+    target.mget = (...keys: string[]) => {
+      sizes.push(keys.length);
+      return original.apply(redis, keys);
+    };
+    // The redis instance is shared across this file, so undo the wrapper.
+    restoreMget = () => {
+      target.mget = original;
+    };
+    return sizes;
+  }
+
+  it('aggregateActive equals the reducer over listAll', async () => {
+    const expected = aggregateActiveSubscriptions(await subs.listAll(), NOW.getTime());
+    expect(await subs.aggregateActive(NOW)).toEqual(expected);
+    expect(expected.active).toBeGreaterThan(0);
+  });
+
+  it('aggregateStarted / aggregateExpired equal the reducer, with daily buckets', async () => {
+    const query = { from: new Date(day(10)), to: new Date(day(70)), groupBy: 'day' as const };
+    const all = await subs.listAll();
+
+    const started = await subs.aggregateStarted(query);
+    expect(started).toEqual(aggregateRange(all, rangeOptions(query, SUBSCRIPTIONS_STARTED)));
+    expect(started.total).toBeGreaterThan(0);
+
+    const expired = await subs.aggregateExpired(query);
+    expect(expired).toEqual(aggregateRange(all, rangeOptions(query, SUBSCRIPTIONS_EXPIRED)));
+    expect(expired.total).toBeGreaterThan(0);
+  });
+
+  it('purchase aggregates equal the reducer and exclude consumables', async () => {
+    const all = await purchases.listAll();
+    const nonConsumable = await purchases.aggregateNonConsumable();
+    expect(nonConsumable).toEqual(aggregateNonConsumablePurchases(all));
+    expect(nonConsumable.byProduct).not.toHaveProperty('coins_100');
+
+    const query = { from: new Date(day(0)), to: new Date(day(20)), groupBy: 'none' as const };
+    expect(await purchases.aggregateStarted(query)).toEqual(
+      aggregateRange(all, rangeOptions(query, PURCHASES_STARTED)),
+    );
+  });
+
+  it('never issues an MGET larger than one chunk', async () => {
+    const sizes = trackMgetSizes();
+    const query = { from: new Date(day(0)), to: new Date(day(90)), groupBy: 'none' as const };
+
+    await subs.aggregateActive(NOW);
+    await subs.aggregateStarted(query);
+    await subs.aggregateExpired(query);
+    await purchases.aggregateNonConsumable();
+    await purchases.aggregateStarted(query);
+    const listed = await subs.listAll();
+
+    restoreMget?.();
+
+    expect(listed).toHaveLength(RECORDS);
+    expect(sizes.length).toBeGreaterThan(0);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(REDIS_MGET_CHUNK_SIZE);
+  });
+
+  it('listAll keeps the sorted-set order across chunk boundaries', async () => {
+    // Saves in a tight loop can share a millisecond score, so compare against the
+    // index itself rather than against insertion order.
+    const indexOrder = await redis.zrevrange('onesub:sub:all:sorted', 0, -1);
+    const listed = await subs.listAll();
+    expect(listed.map((s) => s.originalTransactionId)).toEqual(indexOrder);
+  });
+
+});
+
+describe('Redis metrics aggregates — empty store', () => {
+  it('aggregates over an empty store are zero', async () => {
+    const redis = await makeRedis();
+    const subs = new RedisSubscriptionStore(redis);
+    const purchases = new RedisPurchaseStore(redis);
+    const NOW = new Date('2026-06-15T00:00:00.000Z');
+    expect(await subs.aggregateActive(NOW)).toEqual({ active: 0, gracePeriod: 0, byProduct: {}, byPlatform: {} });
+    expect(await purchases.aggregateNonConsumable()).toEqual({ total: 0, byProduct: {}, byPlatform: {} });
   });
 });
