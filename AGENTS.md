@@ -14,7 +14,7 @@ files at once, *Change Workflow* and *Before You Call a Task Done* for what to r
 
 OneSub is a self-hosted in-app purchase backend and client toolkit. It validates Apple StoreKit 2
 and Google Play receipts, processes subscription webhooks, stores subscription and one-time purchase
-state, exposes entitlement/admin/metrics APIs, and provides React Native and Unity clients.
+state, exposes entitlement/admin/metrics APIs, and provides React Native, Unity, and Godot clients.
 
 This public repository is the MIT-licensed Core source of truth. Commercial Unity Editor automation
 and MCP for Unity custom tools live in the separate private `onesub-unity-pro` repository. Do not
