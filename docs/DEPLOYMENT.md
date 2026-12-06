@@ -175,7 +175,7 @@ This matters because the most expensive routes are the unauthenticated ones. Cos
 | `GET /onesub/purchase/status` | none | One store read; **unbounded response** without `?productId=`, since it returns the user's full purchase history |
 | `POST /onesub/webhook/apple` | JWS signature | See the warning below — do not limit these like public traffic |
 | `POST /onesub/webhook/google` | JWT; **401 in production without `pushAudience`** | Same, and see the note below |
-| `/onesub/admin/*`, `/onesub/metrics/*` | `adminSecret` | Metrics reduce every record in the store; responses are cached for `metricsCacheTtlSeconds` |
+| `/onesub/admin/*`, `/onesub/metrics/*` | `adminSecret` | Metrics read every record: PostgreSQL aggregates in SQL, Redis streams records in `MGET` batches of 500, the in-memory store reduces in place. Responses are cached for `metricsCacheTtlSeconds` |
 
 > **Do not rate-limit the webhook routes on request volume.** A `429` is not a
 > success, so Apple and Google will retry — but their retry budgets are finite.

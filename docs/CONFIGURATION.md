@@ -143,7 +143,8 @@ An `appId` may also equal a configured bundle ID or package name. Unknown explic
 Google purchase tokens do not contain a package name, so a non-default Google validation request
 must send `appId`.
 
-The Unity client sends `Application.identifier` as `appId`. The React Native provider sends
+The Unity client sends `Application.identifier` as `appId`. The Godot addon sends its `app_id`
+option as `appId` (see [the Godot guide](GODOT-INTEGRATION.md)). The React Native provider sends
 `config.appId` when it is set (see [the SDK README](../packages/sdk/README.md)); set it for any
 non-default Google app.
 

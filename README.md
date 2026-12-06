@@ -284,7 +284,7 @@ const { valid, purchase } = await res.json();
 - **Local development**: [Clone, mock server, dashboard, and Unity →](docs/LOCAL-DEVELOPMENT.md)
 - **Configuration**: [Server, SDK, multi-app, and environment options →](docs/CONFIGURATION.md)
 - **Deployment**: [PostgreSQL, Redis, BullMQ, webhooks, and operations →](docs/DEPLOYMENT.md)
-- **Testing**: [Vitest, mock lifecycle, store E2E, and Unity →](docs/TESTING.md)
+- **Testing**: [Vitest, mock lifecycle, store E2E, Unity, and Godot →](docs/TESTING.md)
 - **Unity integration**: [Install, configure, purchase, restore, and entitlement handling →](docs/UNITY-INTEGRATION.md)
 - **Godot integration**: [Adapters, validation flow, restore, and entitlement handling →](docs/GODOT-INTEGRATION.md)
 
@@ -484,6 +484,7 @@ run it for you on startup.
 - [x] Apple Transaction History API client
 - [x] Multi-app receipt validation (multiple bundle IDs/package names on one server)
 - [x] Unity purchasing and server-validation Core package
+- [x] Godot 4 addon — server validation over an existing billing plugin
 - [x] Analytics dashboard (self-hosted Docker — `ghcr.io/jeonghwanko/onesub-dashboard`)
 - [ ] Hosted service (no server needed)
 
