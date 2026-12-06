@@ -34,7 +34,12 @@ import {
 import { OneSubError, isOneSubErrorCode } from './OneSubError.js';
 import { createSdkLogger } from './logger.js';
 import { buildRequestPurchaseArgs } from './iapRequest.js';
-import type { ReactNativeIapAdapter } from './iapAdapter.js';
+import type {
+  IapEventSubscription,
+  IapPurchase,
+  IapPurchaseError,
+  ReactNativeIapAdapter,
+} from './iapAdapter.js';
 
 // ---------------------------------------------------------------------------
 // IAP import — react-native-iap is an optional peer dependency.
@@ -268,8 +273,7 @@ export function OneSubProvider({ config, userId, accountToken, children }: OneSu
     // Storing only the first one would leak a live listener past unmount if a
     // release ever stops deduping identical callbacks; removing an already
     // removed subscription is a no-op, so keeping both is strictly safer.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const listenerSubs: any[] = [];
+    const listenerSubs: IapEventSubscription[] = [];
     function removeListeners(): void {
       while (listenerSubs.length) {
         const sub = listenerSubs.pop();
@@ -320,8 +324,10 @@ export function OneSubProvider({ config, userId, accountToken, children }: OneSu
       logger.trace('drain released', { reason, waiters });
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async function handlePurchaseEvent(purchase: any): Promise<void> {
+    // Takes the adapter explicitly: listeners are only attached once setupIap has
+    // confirmed react-native-iap is present, and passing that narrowed instance
+    // keeps the module-level nullable `RNIap` out of the purchase flow.
+    async function handlePurchaseEvent(iap: ReactNativeIapAdapter, purchase: IapPurchase): Promise<void> {
       const platform = getCurrentPlatform();
       await handlePurchaseEventPure(purchase, {
         // Via the ref, not the captured prop: this effect only re-runs on
@@ -333,7 +339,7 @@ export function OneSubProvider({ config, userId, accountToken, children }: OneSu
         userId,
         platform,
         inFlight: inFlightRef.current,
-        RNIap,
+        RNIap: iap,
         api: { validateReceipt, validatePurchase },
         onSubscriptionActivated: (sub) => {
           setIsActive(true);
@@ -355,12 +361,10 @@ export function OneSubProvider({ config, userId, accountToken, children }: OneSu
       // Keep callback identity stable across the pre-init registration and
       // post-init retry. RN-IAP v15 fans out through a Set, so the retry does
       // not duplicate delivery when the first registration was already live.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const onPurchaseUpdated = (purchase: any) => {
-        void handlePurchaseEvent(purchase);
+      const onPurchaseUpdated = (purchase: IapPurchase) => {
+        void handlePurchaseEvent(iap, purchase);
       };
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const onPurchaseError = (err: any) => {
+      const onPurchaseError = (err: IapPurchaseError) => {
         // Errors are routed to every in-flight promise (we can't tell which
         // SKU StoreKit was processing when an error fires). Map each entry
         // separately because already-owned is only a restore signal for a
@@ -616,7 +620,7 @@ export function OneSubProvider({ config, userId, accountToken, children }: OneSu
 
       const cfg = configRef.current;
       const productId = getProductId(cfg, platform);
-      const match = purchases.find((p: { productId: string }) => p.productId === productId);
+      const match = purchases.find((p) => p.productId === productId);
 
       if (!match) {
         const status = await checkStatus(cfg.serverUrl, userId);
@@ -765,8 +769,7 @@ export function OneSubProvider({ config, userId, accountToken, children }: OneSu
         const platform = getCurrentPlatform();
 
         const purchases = await RNIap.getAvailablePurchases();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const match = (purchases as any[]).find((p) => p?.productId === productId);
+        const match = purchases.find((p) => p?.productId === productId);
         if (!match) {
           return null; // user never purchased this product in the store
         }
