@@ -1,0 +1,17 @@
+; Test harness for the OneSub addon. Games copy only addons/onesub; this project exists so the
+; addon can be parsed and tested headless. See docs/TESTING.md -> "Godot Tests".
+
+config_version=5
+
+[application]
+
+config/name="onesub-godot-tests"
+run/main_scene="res://tests/test_main.tscn"
+
+[autoload]
+
+OneSub="*res://addons/onesub/onesub.gd"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/onesub/plugin.cfg")

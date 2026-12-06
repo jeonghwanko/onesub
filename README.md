@@ -286,6 +286,7 @@ const { valid, purchase } = await res.json();
 - **Deployment**: [PostgreSQL, Redis, BullMQ, webhooks, and operations →](docs/DEPLOYMENT.md)
 - **Testing**: [Vitest, mock lifecycle, store E2E, and Unity →](docs/TESTING.md)
 - **Unity integration**: [Install, configure, purchase, restore, and entitlement handling →](docs/UNITY-INTEGRATION.md)
+- **Godot integration**: [Adapters, validation flow, restore, and entitlement handling →](docs/GODOT-INTEGRATION.md)
 
 ---
 
@@ -388,6 +389,7 @@ application. Contributors working in this repository should use [`AGENTS.md`](AG
 | `onesub-dashboard` | [![ghcr](https://img.shields.io/badge/ghcr.io-latest-blue)](https://github.com/jeonghwanko/onesub/pkgs/container/onesub-dashboard) | Self-hosted operations dashboard (Docker) | `docker run -p 4101:4101 -e ONESUB_SERVER_URL=... ghcr.io/jeonghwanko/onesub-dashboard:latest` |
 | [`com.onesub.unity`](packages/unity) | `0.2.0` | Unity purchasing, restore, localized price, and server validation Core | Unity Package Manager (Git URL + `?path=/packages/unity`) |
 | [`com.onesub.unity.platform-services`](packages/unity-platform-services) | `0.2.0` | Optional Unity sharing, review, leaderboard, and authentication helpers | Unity Package Manager (Git URL + `?path=/packages/unity-platform-services`) |
+| [`onesub` Godot addon](packages/godot) | `0.1.0` | Godot 4 server validation over godot-iap, Google Play Billing, or StoreKit 2 plugins | Copy `packages/godot/addons/onesub` into `res://addons/` |
 
 ---
 

@@ -281,6 +281,42 @@ Run `packages/unity/Tests/Editor` with Unity Test Framework in Unity 2022.3 for 
 The boundary script does not execute Unity Editor tests; it verifies package names, versions,
 assembly references, dependencies, and separation of optional platform services.
 
+## Godot Tests
+
+`packages/godot` is a Godot project only so the addon can be tested. Games copy just
+`addons/onesub`. The suite lives in `packages/godot/tests/test_main.gd` and runs headless in any
+Godot 4 build (last run on 4.7.2):
+
+```bash
+npm run build                                       # once, for the CLI below
+node packages/cli/dist/index.js dev --port 4100 &   # mock providers
+godot --headless --path packages/godot --import     # first run: registers the addon's classes
+ONESUB_GODOT_REQUIRE_SERVER=1 godot --headless --path packages/godot
+```
+
+The process exits 0 only when every check passes. It covers four areas:
+
+- unit checks: verdict status codes, the JWS shape check, URL and product validation, entitlement
+  mapping, and adapter normalization;
+- `OneSub.validate_receipt` against `onesub dev` over real HTTP;
+- each adapter, driven through a fake of its billing plugin: finish only after an entitled
+  answer, the `purchase_failed` / `validation_failed` split, and `restore()` clearing
+  subscriptions only after a successful store listing.
+
+Without a reachable server only the unit checks run, and the run prints `SKIP` and still exits 0.
+`ONESUB_GODOT_REQUIRE_SERVER=1` turns that skip into a failure. `ONESUB_GODOT_TEST_SERVER`
+overrides the URL. Use `127.0.0.1`, not `localhost`: the dev server binds IPv4 only, and Godot does
+not fall back from `::1`.
+
+The fakes mirror plugin signal and key names read from each plugin's source, so a plugin release
+that renames them is not caught here. Real store purchases still need a device build.
+
+The suite never runs on a push or pull request. To run it in GitHub Actions, dispatch
+`.github/workflows/godot.yml` from the Actions tab or with `gh workflow run godot.yml`. It
+downloads the Godot release named by its `godot_version` input (default `4.7.2-stable`), checks
+the download against the release's `SHA512-SUMS.txt`, starts `onesub dev`, and runs the suite with
+`ONESUB_GODOT_REQUIRE_SERVER=1`.
+
 ## Documentation Checks
 
 ```bash

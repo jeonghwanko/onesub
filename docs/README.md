@@ -24,6 +24,7 @@ product overview and quick start; package directories contain package-specific A
 | [`MIGRATE-FROM-REVENUECAT.md`](MIGRATE-FROM-REVENUECAT.md) | Moving an existing app and data from RevenueCat |
 | [`UNITY-PRO.md`](UNITY-PRO.md) | Public Unity Core versus private Unity Pro responsibilities |
 | [`UNITY-INTEGRATION.md`](UNITY-INTEGRATION.md) | Install and integrate Unity Core, purchases, restore, events, and entitlements |
+| [`GODOT-INTEGRATION.md`](GODOT-INTEGRATION.md) | Integrate the Godot addon with an existing billing plugin, restore, and entitlements |
 | [`AI-WORKFLOW.md`](AI-WORKFLOW.md) | Copy-ready Codex/Claude prompts, local simulation, and store-product safety |
 | [`LOCAL-DEVELOPMENT.md`](LOCAL-DEVELOPMENT.md) | Clean clone, baseline checks, mock server, dashboard, and Unity setup |
 | [`TESTING.md`](TESTING.md) | Vitest, mock receipts, MCP lifecycle tests, real E2E, dashboard, and Unity checks |
@@ -40,6 +41,7 @@ product overview and quick start; package directories contain package-specific A
 | Dashboard | [`../packages/dashboard/README.md`](../packages/dashboard/README.md) |
 | Unity Core | [`../packages/unity/README.md`](../packages/unity/README.md) |
 | Unity platform services | [`../packages/unity-platform-services/README.md`](../packages/unity-platform-services/README.md) |
+| Godot addon | [`../packages/godot/README.md`](../packages/godot/README.md) |
 
 ## Contribute or Use an Agent
 
