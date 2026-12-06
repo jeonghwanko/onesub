@@ -525,7 +525,7 @@ describe('handlePurchaseEvent — defensive paths', () => {
   it('no-ops on missing productId', async () => {
     const validateReceipt = vi.fn();
     const validatePurchase = vi.fn();
-    await handlePurchaseEvent({} as unknown, makeDeps({
+    await handlePurchaseEvent({}, makeDeps({
       api: { validateReceipt, validatePurchase },
     }));
     expect(validateReceipt).not.toHaveBeenCalled();

@@ -7,10 +7,21 @@
  * pure except for the injected dependencies.
  */
 
-import type { OneSubConfig, SubscriptionInfo, PurchaseInfo, PurchaseType, OneSubErrorCode } from '@onesub/shared';
+import type {
+  OneSubConfig,
+  SubscriptionInfo,
+  PurchaseInfo,
+  PurchaseType,
+  OneSubErrorCode,
+  ValidateReceiptRequest,
+  ValidateReceiptResponse,
+  ValidatePurchaseRequest,
+  ValidatePurchaseResponse,
+} from '@onesub/shared';
 import { PURCHASE_TYPE, ONESUB_ERROR_CODE } from '@onesub/shared';
 import { OneSubError, isOneSubErrorCode } from './OneSubError.js';
 import type { SdkLogger } from './logger.js';
+import type { IapPurchase, ReactNativeIapAdapter } from './iapAdapter.js';
 
 export type InFlightEntry = {
   kind: 'subscription' | 'purchase';
@@ -32,14 +43,11 @@ export interface PurchaseFlowDeps {
   userId: string;
   platform: Platform;
   inFlight: Map<string, InFlightEntry>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  RNIap: any;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  /** Only `finishTransaction` is used here; the Provider owns the rest of the adapter. */
+  RNIap: Pick<ReactNativeIapAdapter, 'finishTransaction'>;
   api: {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    validateReceipt: (serverUrl: string, body: any) => Promise<any>;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    validatePurchase: (serverUrl: string, body: any) => Promise<any>;
+    validateReceipt: (serverUrl: string, body: ValidateReceiptRequest) => Promise<ValidateReceiptResponse>;
+    validatePurchase: (serverUrl: string, body: ValidatePurchaseRequest) => Promise<ValidatePurchaseResponse>;
   };
   onSubscriptionActivated?: (subscription: SubscriptionInfo) => void;
   isCancelled?: () => boolean;
@@ -156,13 +164,15 @@ export function resolvePurchaseType(
  * finish them; the server idempotency (`action: 'restored'`) keeps this safe.
  * Updates to `isActive` happen via `onSubscriptionActivated`.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function handlePurchaseEvent(purchase: any, deps: PurchaseFlowDeps): Promise<void> {
+export async function handlePurchaseEvent(
+  purchase: IapPurchase | null | undefined,
+  deps: PurchaseFlowDeps,
+): Promise<void> {
   if (!purchase || !purchase.productId) {
     deps.logger?.trace('event ignored: missing productId');
     return;
   }
-  const productId: string = purchase.productId;
+  const productId = purchase.productId;
   // Respect the caller's drain-window gate: during the first few hundred ms
   // after listener attach, StoreKit may still be flushing queued replays.
   // Pretend there's no in-flight match so those replays are silently drained
@@ -209,7 +219,7 @@ export async function handlePurchaseEvent(purchase: any, deps: PurchaseFlowDeps)
         deps.onSubscriptionActivated?.(result.subscription);
       }
       if (result.valid) {
-        deps.logger?.trace('subscription validated', { productId, action: result.action, active: Boolean(result.subscription) });
+        deps.logger?.trace('subscription validated', { productId, active: Boolean(result.subscription) });
         // A matched caller may show its success UI as soon as this exact
         // in-flight transaction has passed server validation. StoreKit cleanup
         // still runs to completion and is surfaced separately so the Provider
