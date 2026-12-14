@@ -23,6 +23,7 @@ import express from 'express';
 import { generateKeyPairSync } from 'crypto';
 import type { PurchaseInfo } from '@onesub/shared';
 import { createOneSubMiddleware } from '../index.js';
+import { createPurchaseService } from '../services/purchase.js';
 import { InMemorySubscriptionStore, InMemoryPurchaseStore } from '../store.js';
 import { urlHost } from './test-utils.js';
 
@@ -259,6 +260,29 @@ describe('already-consumed Google consumable', () => {
 
 describe('independent middleware instances', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('bounds concurrent reads for distinct receipts of the same lifetime product', async () => {
+    const store = new InMemoryPurchaseStore();
+    const read = store.getPurchasesForProduct.bind(store);
+    let active = 0;
+    let peak = 0;
+    vi.spyOn(store, 'getPurchasesForProduct').mockImplementation(async (user, product) => {
+      peak = Math.max(peak, ++active);
+      await settle();
+      active--;
+      return read(user, product);
+    });
+    const buy = createPurchaseService({
+      database: { url: '' }, google: { packageName: PACKAGE_NAME, mockMode: true },
+    }, store);
+    const responses = await Promise.all(Array.from({ length: 12 }, (_, i) => buy({
+      platform: 'google', receipt: 'MOCK_VALID_' + i, userId: 'alice',
+      productId: 'unlock', type: 'non_consumable',
+    })));
+    expect(peak).toBe(1);
+    expect(responses.filter(r => r.action === 'new')).toHaveLength(1);
+    expect(responses.filter(r => r.action === 'restored')).toHaveLength(11);
+  });
 
   it('checks the app before trusting a stored non-consumable', async () => {
     const store = new InMemoryPurchaseStore();

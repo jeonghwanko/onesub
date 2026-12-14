@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
@@ -142,7 +143,7 @@ export function createAdminRouter(
     const body = parseOrSend(res, grantSchema, req.body);
     if (!body) return;
 
-    const transactionId = body.transactionId ?? `admin_grant_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const transactionId = body.transactionId ?? `admin_grant_${randomUUID()}`;
     const purchase: PurchaseInfo = {
       transactionId,
       userId: body.userId,

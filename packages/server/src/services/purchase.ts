@@ -36,6 +36,7 @@ export function createPurchaseService(config: OneSubServerConfig, purchaseStore:
 
   return async function validate(body: ValidatePurchaseRequest): Promise<ValidatePurchaseResponse> {
     let releaseClaim: (() => void) | undefined;
+    let releaseProduct: (() => void) | undefined;
 
     const { platform, receipt, userId, productId, type, appId } = body;
 
@@ -90,6 +91,11 @@ export function createPurchaseService(config: OneSubServerConfig, purchaseStore:
         return response;
       };
       if (type === PURCHASE_TYPE.NON_CONSUMABLE) {
+        // Distinct receipts for the same lifetime product share one ownership
+        // check at a time. Re-read after waiting, never reuse another response.
+        // Ordering is always product then transaction. The store remains the
+        // cross-process arbiter and consumables never take this lock.
+        releaseProduct = await lockTransaction(claimLocks, JSON.stringify([userId, productId]));
         const restored = await ownedRestore();
         if (restored) return restored;
       }
@@ -278,6 +284,7 @@ export function createPurchaseService(config: OneSubServerConfig, purchaseStore:
       return response;
     } finally {
       releaseClaim?.();
+      releaseProduct?.();
     }
   };
 }

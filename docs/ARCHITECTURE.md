@@ -235,7 +235,8 @@ in `savePurchase` and `reassignPurchase`, and throws the same typed conflict (`c
     ON onesub_purchases (user_id, product_id)
     WHERE type = 'non_consumable';
   ```
-- Redis claims `onesub:purchase:nc:<userId>:<productId>` with `SET NX`.
+- Redis checks the observed claim and writes `onesub:purchase:nc:<userId>:<productId>`
+  with the purchase and indexes in one Lua script.
 - The in-memory store checks before it writes.
 
 The purchase route's up-front owned check is a fast path. When a write still loses the race, the route
@@ -432,8 +433,10 @@ Hooks let the host plug analytics / business logic into webhook lifecycle withou
 
 HTTP routes parse inputs and map service errors to the existing response envelopes.
 The subscription service reconciles provider snapshots with stored refunds and grace periods.
-The purchase service checks ownership and handles restores. A process-local lock serializes
-requests within one router. Across nodes, the built-in stores signal duplicate writes from
+The purchase service checks app configuration before restoring a stored product. A process-local
+lock serializes competing non-consumable requests for the same user and product before the
+ownership lookup. All purchase types take a separate transaction lock after verification.
+Across nodes, the built-in stores signal duplicate writes from
 the atomic insert so that only the winner reports `new`. A host granting consumable inventory
 should also deduplicate by transaction ID, including when recovering a lost response.
 
