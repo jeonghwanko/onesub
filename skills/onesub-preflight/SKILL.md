@@ -6,8 +6,8 @@ description: Review OneSub in-app purchase readiness in an app repository before
 # OneSub preflight
 
 Work in the target app's checkout. Resolve scripts and assets relative to this skill directory.
-Use the user's language. The [integration playbook](https://github.com/jeonghwanko/onesub/blob/master/docs/INTEGRATION-PLAYBOOK.md)
-has the full sequence and handoff template. The steps below also work offline.
+Use the user's language. See `docs/INTEGRATION-PLAYBOOK.md` in the same OneSub revision for the
+full sequence and handoff template. The steps below also work offline.
 
 1. **Scope the review.** Record the app revision, requested stores and existing checkout behavior.
    Read the host's instructions, billing adapter, login middleware, product definitions and tests.
