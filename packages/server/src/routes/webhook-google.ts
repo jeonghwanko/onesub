@@ -6,8 +6,7 @@ import { SUBSCRIPTION_STATUS, ONESUB_ERROR_CODE } from '@onesub/shared';
 import type { SubscriptionStore, PurchaseStore } from '../store.js';
 import {
   decodeGoogleNotification,
-  decodeGoogleVoidedNotification,
-  decodeGoogleOneTimeProductNotification,
+  decodeGoogleEvent,
   validateGoogleReceiptOrThrow,
   acknowledgeGoogleProduct,
   isGoogleActiveNotification,
@@ -189,13 +188,6 @@ export function warnIfGoogleWebhookOpen(config: OneSubServerConfig): void {
   }
 }
 
-/**
- * Resolves an RTDN's package to an app.
- *
- * When no configured app declares a packageName the instance is in legacy "open
- * mode" — it accepts notifications for any package and uses the default
- * credentials. Once any app names a package, only known packages are served.
- */
 function stateAsOfField(stateAsOf: string | undefined): { stateAsOf?: string } {
   return stateAsOf ? { stateAsOf } : {};
 }
@@ -236,18 +228,30 @@ async function refetchUnlessTransient(
   }
 }
 
-function googleResolver(config: OneSubServerConfig) {
+// Unknown product types must never fall through to a one-time deletion.
+function validRefund(event: GoogleVoidedNotification): boolean {
+  return (event.productType === 1 || event.productType === 2) &&
+    (event.refundType === 1 || event.refundType === 2) &&
+    typeof event.purchaseToken === 'string' && !!event.purchaseToken.trim() &&
+    (event.productType === 1 || (typeof event.orderId === 'string' && !!event.orderId.trim()));
+}
+
+function workPackage(work: GoogleWebhookWork): string {
+  const payload = work.kind === 'voided' ? work.voided
+    : work.kind === 'oneTimeProduct' ? work.oneTimeProduct : work.notification;
+  return payload.packageName;
+}
+
+// RTDN carries a Play package, never a client appId or Apple alias.
+function googleForPackage(config: OneSubServerConfig, packageName: string): OneSubServerConfig['google'] {
   const registry = getAppRegistry(config);
-  const restricted = registry.apps.some((app) => !!app.google?.packageName);
-  return {
-    registry,
-    serves: (packageName: string): boolean =>
-      !restricted || !!registry.configFor({ appId: packageName }).google,
-    googleFor: (packageName: string) =>
-      restricted
-        ? registry.configFor({ appId: packageName }).google
-        : (registry.defaultApp?.google ?? config.google),
-  };
+  if (!registry.apps.some(app => app.google?.packageName)) {
+    // Preserve legacy open mode only while Google is still enabled.
+    return registry.defaultApp?.google ?? config.google ?? (servesGoogle(config) ? {} : undefined);
+  }
+  if (!packageName) return;
+  const matches = registry.apps.filter(app => app.google?.packageName === packageName);
+  return matches.length === 1 ? matches[0]?.google : undefined;
 }
 
 /**
@@ -267,10 +271,14 @@ export async function processGoogleNotification(
 ): Promise<void> {
   // Each notification names its own package; use that app's Google credentials
   // rather than whichever app happens to be the default.
-  const { googleFor } = googleResolver(config);
+  const googleCfg = googleForPackage(config, workPackage(work));
+  // A queued refund may outlive its app configuration. Leave it for retry
+  // and dead-letter review before touching either store.
+  if (!googleCfg) throw new Error('Google webhook package no longer served');
 
   if (work.kind === 'voided') {
     const { voided } = work;
+    if (!validRefund(voided)) throw new Error('Invalid Google refund');
     if (voided.productType === 1) {
       const existing = await store.getByTransactionId(voided.purchaseToken);
       if (existing) {
@@ -303,7 +311,6 @@ export async function processGoogleNotification(
     const { notificationType, purchaseToken, sku } = work.oneTimeProduct;
     if (notificationType === 1 /* PURCHASED */) {
       log.info('[onesub/webhook/google] oneTimeProduct PURCHASED', { productId: sku });
-      const googleCfg = googleFor(work.oneTimeProduct.packageName);
       if (googleCfg?.serviceAccountKey && googleCfg.packageName) {
         void acknowledgeGoogleProduct(purchaseToken, sku, googleCfg).catch(
           (err) =>
@@ -339,7 +346,7 @@ export async function processGoogleNotification(
     finalStatus = SUBSCRIPTION_STATUS.EXPIRED;
   }
 
-  const subGoogleCfg = googleFor(packageName);
+  const subGoogleCfg = googleCfg;
   // Only simple, timestamped events can skip the read. Keep live re-fetches,
   // final revocations and price-change hooks on the full reconciliation path.
   if (finalStatus && eventAt && !subGoogleCfg?.serviceAccountKey &&
@@ -464,9 +471,8 @@ export async function handleGoogleWebhook(
   webhookEventStore?: WebhookEventStore,
   webhookQueue?: WebhookQueue,
 ): Promise<void> {
-  // Push auth runs before the payload is decoded, so the app is not known yet.
-  // Each app pushes from its own GCP project (its own service account), so accept
-  // the token when it verifies against any configured app's push identity.
+  // Authenticate before decoding. Check the specific target again below.
+  let authenticated: OneSubServerConfig['google'];
   const pushIdentities = getAppRegistry(config)
     .apps.map((app) => app.google)
     .filter((g): g is NonNullable<typeof g> => !!g?.pushAudience);
@@ -487,10 +493,9 @@ export async function handleGoogleWebhook(
       return;
     }
   } else {
-    let authenticated = false;
     for (const google of pushIdentities) {
       if (await verifyGooglePushToken(req, google.pushAudience!, google.pushServiceAccountEmail)) {
-        authenticated = true;
+        authenticated = google;
         break;
       }
     }
@@ -505,6 +510,31 @@ export async function handleGoogleWebhook(
 
   if (!body.message?.data) {
     sendError(res, 400, ONESUB_ERROR_CODE.MISSING_MESSAGE_DATA, 'Missing message.data');
+    return;
+  }
+
+  // Decode + packageName gating stays inline (cheap, and 4xx responses must
+  // come from the request cycle — a queued job can't tell the source "don't
+  // retry this payload").
+  const work = decodeGoogleEvent(body as GoogleNotificationPayload);
+  if (!work) {
+    res.status(200).json({ received: true });
+    return;
+  }
+  if (work.kind === 'voided' && !validRefund(work.voided)) {
+    sendError(res, 400, ONESUB_ERROR_CODE.INVALID_INPUT, 'Invalid Google refund');
+    return;
+  }
+
+  const target = googleForPackage(config, workPackage(work));
+  if (!target) {
+    sendError(res, 400, ONESUB_ERROR_CODE.PACKAGE_NAME_MISMATCH, 'Package name mismatch');
+    return;
+  }
+  // Apps without a dedicated audience inherit the shared push gate.
+  if (target.pushAudience && target !== authenticated &&
+      !await verifyGooglePushToken(req, target.pushAudience, target.pushServiceAccountEmail)) {
+    sendError(res, 401, ONESUB_ERROR_CODE.UNAUTHORIZED, 'Unauthorized');
     return;
   }
 
@@ -523,54 +553,6 @@ export async function handleGoogleWebhook(
       return;
     }
     markedEventId = body.message.messageId;
-  }
-
-  // Decode + packageName gating stays inline (cheap, and 4xx responses must
-  // come from the request cycle — a queued job can't tell the source "don't
-  // retry this payload").
-  let work: GoogleWebhookWork;
-
-  // The RTDN names its own package. Accept it when a configured app serves that
-  // package, so a multi-app instance takes notifications for every app it knows
-  // and still rejects the rest.
-  const { serves: servesPackage } = googleResolver(config);
-
-  const voided = decodeGoogleVoidedNotification(body as GoogleNotificationPayload);
-  if (voided) {
-    if (!servesPackage(voided.packageName)) {
-      log.warn('[onesub/webhook/google] voided package name not served', {
-        packageName: voided.packageName,
-      });
-      sendError(res, 400, ONESUB_ERROR_CODE.PACKAGE_NAME_MISMATCH, 'Package name mismatch');
-      return;
-    }
-    work = { kind: 'voided', voided };
-  } else {
-    const oneTimeProduct = decodeGoogleOneTimeProductNotification(body as GoogleNotificationPayload);
-    if (oneTimeProduct) {
-      if (!servesPackage(oneTimeProduct.packageName)) {
-        log.warn('[onesub/webhook/google] oneTimeProduct package name not served', {
-          packageName: oneTimeProduct.packageName,
-        });
-        sendError(res, 400, ONESUB_ERROR_CODE.PACKAGE_NAME_MISMATCH, 'Package name mismatch');
-        return;
-      }
-      work = { kind: 'oneTimeProduct', oneTimeProduct };
-    } else {
-      const notification = decodeGoogleNotification(body as GoogleNotificationPayload);
-      if (!notification) {
-        res.status(200).json({ received: true });
-        return;
-      }
-      if (!servesPackage(notification.packageName)) {
-        log.warn('[onesub/webhook/google] Package name not served', {
-          packageName: notification.packageName,
-        });
-        sendError(res, 400, ONESUB_ERROR_CODE.PACKAGE_NAME_MISMATCH, 'Package name mismatch');
-        return;
-      }
-      work = { kind: 'subscription', notification };
-    }
   }
 
   if (webhookQueue) {

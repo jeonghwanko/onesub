@@ -143,6 +143,27 @@ An `appId` may also equal a configured bundle ID or package name. Unknown explic
 Google purchase tokens do not contain a package name, so a non-default Google validation request
 must send `appId`.
 
+For Google RTDN webhooks, configure one unique Play package per app. Once
+any package is configured, notifications must name exactly one configured
+Play package. Client aliases and Apple bundle IDs do not substitute for it.
+An app with its own `pushAudience` requires its own audience and configured
+service account, even when other apps share the endpoint. Apps without an
+audience inherit the endpoint's shared authentication policy. Configure both
+fields per app when publishers must be isolated. Workers recheck package
+membership before processing queued events. Review failed jobs after removing
+an app. For independent data and admin scopes, use
+[isolated tenant middleware](TENANCY.md) instead of the shared registry.
+
+### TenantOptions
+
+`createTenantMiddleware` accepts required `apps` and optional `globalAdminSecret`,
+`redis`, `queue` (BullMQ options with an automatically assigned queue name)
+and `logger`. Each tenant specifies `id`, `apiKey`, `adminSecret`, at least
+one of `apple` or `google`, and `storage`. Choose `{ kind: 'postgres', url, pool }`
+with optional pool limits, `{ kind: 'redis' }` with the outer client, or
+`{ kind: 'memory' }` in development. Per-tenant `entitlements` and
+`refundPolicy` use the normal server options. No default tenant is selected.
+
 The Unity client sends `Application.identifier` as `appId`. The Godot addon sends its `app_id`
 option as `appId` (see [the Godot guide](GODOT-INTEGRATION.md)). The React Native provider sends
 `config.appId` when it is set (see [the SDK README](../packages/sdk/README.md)); set it for any

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { createOneSubServer } from '@onesub/server';
+import express from 'express';
 import { ROUTES, PURCHASE_TYPE } from '@onesub/shared';
 import { connect } from './stores.mjs';
 
@@ -15,7 +16,9 @@ assert(Number.isInteger(duration) && duration > 0 && duration <= 300);
 const packageName = 'com.onesub.bench';
 const run = mode === 'reads' ? process.argv[4] : randomUUID();
 assert(run, 'Pass the ID from a previous full run when measuring reads');
-const { subs, purchases, close } = await connect(backend);
+const { subs, purchases, close, redis } = await connect(backend);
+const tenant = process.env.ONESUB_BENCH_TENANT;
+const apiKey = 'local-benchmark-only'.repeat(2);
 const clients = [];
 const workers = [];
 const timing = backend === 'postgres' && process.env.BENCH_PG_TIMING === '1';
@@ -30,8 +33,8 @@ const user = i => run + '-' + i;
 const token = i => 'sub-' + user(i);
 const post = (port, path, body) => new Promise((resolve, reject) => {
   const req = request({
-    host: '127.0.0.1', port, path, method: body ? 'POST' : 'GET',
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    host: '127.0.0.1', port, path: tenant ? '/' + tenant + path : path, method: body ? 'POST' : 'GET',
+    headers: { ...(body && { 'Content-Type': 'application/json' }), ...(tenant && { 'x-onesub-api-key': apiKey }) },
     signal: AbortSignal.timeout(10000),
   }, res => {
     let data = '';
@@ -130,9 +133,12 @@ async function benchmark() {
   }
   const read = i => post(clients[i%2], ROUTES.STATUS + '?userId=' + user(i%count));
   for (let i = 0; i < 5; i++) await Promise.all(Array.from({length: 20}, (_, j) => read(i*20+j)));
-  await load('status', 50, read, (body,i) => body.active && body.subscription.userId === user(i%count));
-  const n = await load('purchase', 20, i => buy(i, user('p'+i), user('buyer'+(i%count))),
-    (body,i) => body.action === 'new' && body.purchase.userId === user('buyer'+(i%count)));
+  let n = 0;
+  if (mode !== 'webhook') {
+    await load('status', 50, read, (body,i) => body.active && body.subscription.userId === user(i%count));
+    n = await load('purchase', 20, i => buy(i, user('p'+i), user('buyer'+(i%count))),
+      (body,i) => body.action === 'new' && body.purchase.userId === user('buyer'+(i%count)));
+  }
   const last = new Map();
   await load('webhook', 20, (i, slot) => {
     // Each client owns 50 separate keys so two writes cannot overtake each other.
@@ -165,13 +171,25 @@ async function benchmark() {
 
 if (mode === 'child') {
   if (timing) (await import('./pg-timing.mjs')).observePostgres();
-  const app = createOneSubServer({
+  const isolated = tenant && await (await import('@onesub/server')).createTenantMiddleware({
+    redis,
+    apps: [{ id: tenant, apiKey, adminSecret: 'local-admin-only-'.repeat(2),
+      google: { mockMode: true, packageName },
+      storage: backend === 'redis' ? { kind: 'redis' } : { kind: 'postgres', url: process.env.ONESUB_BENCH_POSTGRES },
+    }],
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  const app = isolated ? express().use(isolated.router) : createOneSubServer({
     database: { url: '' }, store: subs, purchaseStore: purchases,
     google: { mockMode: true, packageName, allowUnauthenticatedWebhook: true },
     logger: { info() {}, warn() {}, error() {} },
   });
   const server = app.listen(0, '127.0.0.1', () => process.send(server.address().port));
-  process.once('disconnect', () => server.close(() => close().finally(() => process.exit())));
+  process.once('disconnect', () => server.close(async () => {
+    if (isolated) await isolated.close();
+    await close();
+    process.exit();
+  }));
 } else {
   try {
     await Promise.all([subs.initSchema?.(), purchases.initSchema?.()]);
@@ -189,7 +207,7 @@ if (mode === 'child') {
             && body.active === (body.subscription.status === 'active'));
       }
     } else {
-      if (mode !== 'load') await race();
+      if (mode !== 'load' && mode !== 'webhook') await race();
       if (mode !== 'race') await benchmark();
     }
   } finally {

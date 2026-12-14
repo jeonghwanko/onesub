@@ -91,13 +91,21 @@ mock Google receipts. Synthetic on-hold webhooks update existing subscriptions.
 The driver compares purchase counts and last event timestamps with storage after
 the run. Neither live store validation nor external network latency is measured.
 
+To measure only the webhook phase, run `node bench/real-stores.mjs postgres webhook`.
+This seeds 1,000 subscriptions, warms the read path, sends notifications at
+concurrency 20 and verifies the final snapshots. Use a fresh local database
+for each run. Set `ONESUB_BENCH_TENANT=alpha` with the corresponding
+[tenant login](../docs/TENANCY.md) for isolated mode. The isolated PostgreSQL
+benchmark includes process-local event deduplication. Legacy mode has no
+event store. Compare the same mode across builds to measure code changes.
+
 To repeat reads at concurrency 5, 20 and 50 against the same users after the
 webhooks, use `node bench/real-stores.mjs postgres reads RUN_ID` with the
 printed run UUID. Substitute `redis` and its UUID for the other backend.
 
 Set `BENCH_PG_TIMING=1` on both runs to record pool acquisition (`wait`) and
 query round-trip (`sql`) percentiles in milliseconds. Only benchmark workers
-instrument the pg callbacks. Connection acquisition includes new connections.
+instrument pg callbacks and promises. Connection acquisition includes new connections.
 Query timing includes network, decoding and event-loop delays. Use EXPLAIN
 ANALYZE separately for database execution time. Counts are per database call,
 so batching can reduce them below the number of HTTP requests. Run comparisons

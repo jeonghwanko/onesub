@@ -1,3 +1,4 @@
+import { scopedKey } from '../../tenant-context.js';
 /**
  * App Store Server API authentication: ES256 JWTs, cached and de-duplicated.
  */
@@ -38,7 +39,7 @@ export async function makeAppleApiJwt(config: AppleConfig): Promise<string> {
   }
 
   const cache = getDefaultCache();
-  const cacheKey = `apple:jwt:${issuerId}|${keyId}`;
+  const cacheKey = scopedKey(`apple:jwt:${issuerId}|${keyId}`);
   const now = Date.now();
 
   const cached = await cache.get<{ token: string; expiresAt: number }>(cacheKey);

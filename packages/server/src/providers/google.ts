@@ -16,6 +16,7 @@ export {
 } from './google/receipts.js';
 export type { GoogleProductResult } from './google/receipts.js';
 export {
+  decodeGoogleEvent,
   decodeGoogleNotification,
   decodeGoogleVoidedNotification,
   decodeGoogleOneTimeProductNotification,

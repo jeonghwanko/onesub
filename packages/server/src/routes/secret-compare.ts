@@ -1,3 +1,4 @@
+import { tenantContext } from '../tenant-context.js';
 import { timingSafeEqual } from 'node:crypto';
 
 /**
@@ -14,4 +15,9 @@ export function secretsEqual(provided: string, expected: string): boolean {
   const expectedBuf = Buffer.from(expected, 'utf8');
   if (providedBuf.length !== expectedBuf.length) return false;
   return timingSafeEqual(providedBuf, expectedBuf);
+}
+
+export function adminMatches(provided: string, expected: string): boolean {
+  const global = tenantContext.getStore()?.globalAdminSecret;
+  return secretsEqual(provided, expected) || (!!global && secretsEqual(provided, global));
 }

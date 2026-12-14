@@ -1,3 +1,4 @@
+import { scopedKey } from '../../tenant-context.js';
 /**
  * Google OAuth access tokens for a service account, cached and de-duplicated.
  */
@@ -44,7 +45,7 @@ export function googleTokenCacheKey(serviceAccountKey: string): string {
  */
 export async function getCachedAccessToken(serviceAccountKey: string): Promise<string> {
   const cache = getDefaultCache();
-  const cacheKey = googleTokenCacheKey(serviceAccountKey);
+  const cacheKey = scopedKey(googleTokenCacheKey(serviceAccountKey));
 
   const cached = await cache.get<{ token: string; expiresAt: number }>(cacheKey);
   if (cached && cached.expiresAt - Date.now() > 60_000) {

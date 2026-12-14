@@ -77,10 +77,17 @@ export class InMemoryWebhookEventStore implements WebhookEventStore {
   constructor(private readonly ttlSeconds = DEFAULT_TTL_SECONDS) {}
 
   async markIfNew(provider: 'apple' | 'google', eventId: string): Promise<boolean> {
-    this.evictExpired();
+    const now = Date.now();
+    this.evictExpired(now);
     const key = `${provider}:${eventId}`;
-    if (this.seen.has(key)) return false;
-    this.seen.set(key, Date.now() + this.ttlSeconds * 1000);
+    const expiry = this.seen.get(key);
+    if (expiry !== undefined) {
+      // The requested ID may be past the cleanup budget or out of order
+      // after a wall-clock adjustment. Always check its own deadline.
+      if (expiry >= now) return false;
+      this.seen.delete(key);
+    }
+    this.seen.set(key, now + this.ttlSeconds * 1000);
     return true;
   }
 
@@ -88,10 +95,14 @@ export class InMemoryWebhookEventStore implements WebhookEventStore {
     this.seen.delete(`${provider}:${eventId}`);
   }
 
-  private evictExpired(): void {
-    const now = Date.now();
+  private evictExpired(now: number): void {
+    // Map iterates in insertion order and TTL is fixed for this store.
+    // Stop at the first live entry and amortize a large expiry burst.
+    let budget = 64;
     for (const [key, expiresAt] of this.seen) {
-      if (expiresAt < now) this.seen.delete(key);
+      if (expiresAt >= now) break;
+      this.seen.delete(key);
+      if (--budget === 0) break;
     }
   }
 }

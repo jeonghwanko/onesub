@@ -117,8 +117,15 @@ describe('error handler', () => {
 });
 
 describe('errors that escape a onesub route', () => {
-  // markIfNew runs before the webhook's own try/catch, so a throw there reaches
-  // the error pipeline (via the route's .catch(next)).
+  // Only a decoded, in-scope transaction reaches markIfNew. Its errors
+  // reach the error pipeline via the route's .catch(next).
+  const notification = { signedPayload: makeJws({
+    notificationType: 'DID_RENEW', notificationUUID: 'x',
+    data: { signedTransactionInfo: makeJws({
+      bundleId: 'com.example.app', originalTransactionId: 'sub-1', transactionId: 'tx-1',
+      productId: 'pro', type: 'Auto-Renewable Subscription', expiresDate: Date.now() + 86400000,
+    }) },
+  }) };
   const throwingEvents = {
     markIfNew: async () => { throw new Error('event store down'); },
     unmark: async () => {},
@@ -136,7 +143,7 @@ describe('errors that escape a onesub route', () => {
     a.use((_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       res.status(418).json({ handledBy: 'host' });
     });
-    const res = await request(a).post('/onesub/webhook/apple').send({ signedPayload: makeJws({ notificationType: 'TEST', notificationUUID: 'x' }) });
+    const res = await request(a).post('/onesub/webhook/apple').send(notification);
     expect(res.status).toBe(418);
   });
 
@@ -148,7 +155,7 @@ describe('errors that escape a onesub route', () => {
       purchaseStore: new InMemoryPurchaseStore(),
       webhookEventStore: throwingEvents as never,
     });
-    const res = await request(app).post('/onesub/webhook/apple').send({ signedPayload: makeJws({ notificationType: 'TEST', notificationUUID: 'x' }) });
+    const res = await request(app).post('/onesub/webhook/apple').send(notification);
     expect(res.status).toBe(500);
     expect(res.body.errorCode).toBe(ONESUB_ERROR_CODE.INTERNAL_ERROR);
   });

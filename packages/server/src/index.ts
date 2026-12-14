@@ -303,3 +303,6 @@ if (isMain) {
       process.exit(1);
     });
 }
+
+export { createTenantMiddleware, generateTenantKey } from './tenants.js';
+export type { TenantOptions, TenantApp } from './tenants.js';

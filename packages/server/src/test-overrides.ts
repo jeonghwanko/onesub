@@ -1,3 +1,4 @@
+import { tenantContext } from './tenant-context.js';
 /**
  * Sandbox-only entitlement overrides for manual testing.
  *
@@ -26,25 +27,26 @@
  */
 
 /** userId -> forced entitlement. `false` means "treat as not entitled". */
-const overrides = new Map<string, boolean>();
+const legacy = new Map<string, boolean>();
+const overrides = () => tenantContext.getStore()?.overrides ?? legacy;
 
 export function setTestOverride(userId: string, entitled: boolean): void {
-  overrides.set(userId, entitled);
+  overrides().set(userId, entitled);
 }
 
 export function clearTestOverride(userId: string): boolean {
-  return overrides.delete(userId);
+  return overrides().delete(userId);
 }
 
 export function getTestOverride(userId: string): boolean | undefined {
-  return overrides.get(userId);
+  return overrides().get(userId);
 }
 
 export function listTestOverrides(): Array<{ userId: string; entitled: boolean }> {
-  return [...overrides].map(([userId, entitled]) => ({ userId, entitled }));
+  return [...overrides()].map(([userId, entitled]) => ({ userId, entitled }));
 }
 
 /** Test seam — resets state between suites. */
 export function clearAllTestOverrides(): void {
-  overrides.clear();
+  overrides().clear();
 }

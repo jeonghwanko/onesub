@@ -148,6 +148,23 @@ describePg('Postgres stores', () => {
     expect(await store.tryUpdateGoogleStatus('apple', 'on_hold', at)).toBe(false);
   });
 
+  it('returns per-token results across mixed status batches and preserves the newest snapshot', async () => {
+    const at = '2026-03-01T00:00:00.000Z';
+    const later = '2026-03-02T00:00:00.000Z';
+    const ids = Array.from({ length: 35 }, (_, i) => 'tok,{' + i + '}');
+    await Promise.all(ids.map(originalTransactionId => store.save(sub({ platform: 'google', originalTransactionId }))));
+    await store.save(sub({ platform: 'google', originalTransactionId: 'stale', stateAsOf: later }));
+    await store.save(sub({ originalTransactionId: 'apple' }));
+    const results = await Promise.all([...ids, 'missing', 'stale', 'apple'].map(id =>
+      store.tryUpdateGoogleStatus(id, 'on_hold', at)));
+    expect(results).toEqual([...ids.map(() => true), false, false, false]);
+    await Promise.all([...ids, ...ids.slice().reverse()].map((id, i) =>
+      store.tryUpdateGoogleStatus(id, i < ids.length ? 'expired' : 'active', i < ids.length ? later : at)));
+    const rows = await store.listAll();
+    expect(rows.filter(row => row.status === 'expired' && row.stateAsOf === later)).toHaveLength(ids.length);
+    expect(rows.filter(row => row.status === 'active')).toHaveLength(2);
+  });
+
   it('isolates concurrent reads by key across batches and never reuses stale results', async () => {
     const a = sub({ originalTransactionId: 'a', userId: 'a,{}' });
     const b = sub({ originalTransactionId: 'b', userId: 'bob' });
@@ -199,9 +216,19 @@ describePg('Postgres stores', () => {
       expect((await store.getByTransactionId('sub-1'))?.stateAsOf).toBe('2026-01-02T00:00:00.000Z');
     });
 
-    it('initializes the shared outbox concurrently on first boot', async () => {
-      await pool.query('DROP TABLE onesub_google_jobs');
-      await Promise.all([store.initSchema(), purchaseStore.initSchema()]);
+    it('serializes concurrent first boot across replicas and stores', async () => {
+      const shared = new PostgresPool(DATABASE_URL!, { max: 8 });
+      try {
+        await Promise.all(Array.from({ length: 8 }, () => shared.query('SELECT 1')));
+        await pool.query('DROP TABLE onesub_google_jobs, onesub_subscriptions, onesub_purchases');
+        const results = await Promise.allSettled(Array.from({ length: 4 }, () => [
+          new PostgresSubscriptionStore(shared).initSchema(),
+          new PostgresPurchaseStore(shared).initSchema(),
+        ]).flat());
+        expect(results.filter(result => result.status === 'rejected')).toEqual([]);
+      } finally {
+        await shared.close();
+      }
       expect(await store.googleOutbox.lease()).toBeUndefined();
     });
 

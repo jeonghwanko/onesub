@@ -54,10 +54,33 @@ jobs:
         run: corepack npm run build  # tsc per-workspace — fails on type errors
       - name: Validate package archives
         run: corepack npm run package:check
+      - name: Provision isolated app roles in the disposable PostgreSQL service
+        env:
+          PGPASSWORD: postgres
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+        run: |
+          psql -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+          CREATE ROLE onesub_app_alpha LOGIN PASSWORD 'ci-alpha';
+          CREATE ROLE onesub_app_beta LOGIN PASSWORD 'ci-beta';
+          CREATE DATABASE tenant_test;
+          CREATE DATABASE tenant_migration;
+          SQL
+          for db in tenant_test tenant_migration; do
+            psql -v ON_ERROR_STOP=1 -d "$db" -f packages/server/sql/schema.sql -f packages/server/sql/tenants.sql
+            psql -v ON_ERROR_STOP=1 -d "$db" <<'SQL'
+          GRANT USAGE ON SCHEMA onesub_mt TO onesub_app_alpha, onesub_app_beta;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA onesub_mt TO onesub_app_alpha, onesub_app_beta;
+          GRANT USAGE ON ALL SEQUENCES IN SCHEMA onesub_mt TO onesub_app_alpha, onesub_app_beta;
+          SQL
+          done
       - name: Test
         run: corepack npm test
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/onesub_test
+          ONESUB_TEST_TENANT_A: postgres://onesub_app_alpha:ci-alpha@127.0.0.1:5432/tenant_test
+          ONESUB_TEST_TENANT_B: postgres://onesub_app_beta:ci-beta@127.0.0.1:5432/tenant_test
+          ONESUB_TEST_MIGRATION: postgres://postgres:postgres@127.0.0.1:5432/tenant_migration
       - name: Validate Unity UPM boundaries
         shell: pwsh
         run: ./validate-unity-packages.ps1

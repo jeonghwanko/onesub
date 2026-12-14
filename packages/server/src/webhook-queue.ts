@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { log } from './logger.js';
 
 /**
@@ -65,7 +66,7 @@ export class InProcessWebhookQueue implements WebhookQueue {
   private handler: WebhookHandler | null = null;
 
   setHandler<T>(handler: WebhookHandler<T>): void {
-    this.handler = handler as WebhookHandler;
+    this.handler = AsyncLocalStorage.bind(handler) as WebhookHandler;
   }
 
   async enqueue<T>(job: WebhookJob<T>): Promise<void> {
@@ -208,7 +209,7 @@ export class BullMQWebhookQueue implements WebhookQueue {
   }
 
   setHandler<T>(handler: WebhookHandler<T>): void {
-    this.handler = handler as WebhookHandler;
+    this.handler = AsyncLocalStorage.bind(handler) as WebhookHandler;
     if (!this.workerPromise) {
       this.workerPromise = (async () => {
         const { Worker } = await this.getBullMQ();

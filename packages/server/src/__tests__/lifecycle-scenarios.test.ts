@@ -328,7 +328,7 @@ describe('Scenario 2 — Apple CONSUMPTION_REQUEST without provider hook', () =>
       type: 'Consumable',
       productId: 'credits_100',
     }));
-    await new Promise((r) => setTimeout(r, 50));  // hook is fire-and-forget
+    await vi.waitFor(() => expect(outboundPuts).toHaveLength(1));
 
     expect(provider).toHaveBeenCalled();
     expect(outboundPuts).toHaveLength(1);

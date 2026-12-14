@@ -12,6 +12,7 @@ for the read-only gateway. The deployment guides below cover self-hosting.
 | Document | Use it for |
 |---|---|
 | [`POSTGRES.md`](POSTGRES.md) | PostgreSQL schema, indexing, initialization, and read replicas |
+| [`TENANCY.md`](TENANCY.md) | Independent app credentials, data isolation and cutover |
 | [`DEPLOYMENT.md`](DEPLOYMENT.md) | Production topologies, Redis/BullMQ, webhooks, secrets, shutdown, and recovery |
 | [`CONFIGURATION.md`](CONFIGURATION.md) | Server, middleware, SDK, multi-app, and environment-variable options |
 | [`SECURITY.md`](SECURITY.md) | Trust boundaries, credential handling, webhook verification, and vulnerability reporting |

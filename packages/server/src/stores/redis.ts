@@ -65,9 +65,24 @@ type IORedis = import('ioredis').Redis;
  *   onesub:webhook:event:<provider>:<id>       → "1" with TTL (RedisWebhookEventStore)
  */
 
-const JOBS = 'onesub:google:jobs';
 
-function redisOutbox(redis: IORedis): GoogleOutbox {
+function redisKeys(prefix: string) {
+  return {
+    JOBS: prefix + 'onesub:google:jobs',
+    SUB_TX_PREFIX: prefix + 'onesub:sub:tx:',
+    SUB_OWNER_PREFIX: prefix + 'onesub:sub:owner:',
+    SUB_USER_PREFIX: prefix + 'onesub:sub:user:',
+    SUB_ALL_SORTED: prefix + 'onesub:sub:all:sorted',
+    SUB_AS_OF_PREFIX: prefix + 'onesub:sub:asof:',
+    PUR_TX_PREFIX: prefix + 'onesub:purchase:tx:',
+    PUR_USER_PREFIX: prefix + 'onesub:purchase:user:',
+    PUR_USER_PRODUCT_PREFIX: prefix + 'onesub:purchase:user_product:',
+    PUR_NON_CONSUMABLE_PREFIX: prefix + 'onesub:purchase:nc:',
+    PUR_ALL: prefix + 'onesub:purchase:all',
+  };
+}
+
+function redisOutbox(redis: IORedis, jobs: string): GoogleOutbox {
   return {
     async lease() {
       const now = Date.now();
@@ -76,25 +91,20 @@ function redisOutbox(redis: IORedis): GoogleOutbox {
         if #due == 0 then return nil end
         redis.call('ZADD', KEYS[1], ARGV[2], due[1])
         return due[1]
-      `, 1, JOBS, now, now + 120_000);
+      `, 1, jobs, now, now + 120_000);
       if (typeof id === 'string') return { id, payload: JSON.parse(id) as GoogleJob };
       return undefined;
     },
     async complete(id) {
-      await redis.zrem(JOBS, id);
+      await redis.zrem(jobs, id);
     },
   };
 }
 
-const SUB_TX_PREFIX = 'onesub:sub:tx:';
-const SUB_OWNER_PREFIX = 'onesub:sub:owner:';
-const SUB_USER_PREFIX = 'onesub:sub:user:';
 // Global sorted set (score = save timestamp ms) — enables ordered listAll and
 // O(log n + limit) fast-path pagination when no secondary filters are applied.
-const SUB_ALL_SORTED = 'onesub:sub:all:sorted';
 // Snapshot time of the record (`stateAsOf`) as a plain string, so the save
 // script can compare it without decoding JSON.
-const SUB_AS_OF_PREFIX = 'onesub:sub:asof:';
 
 /**
  * Upsert a subscription unless the stored snapshot is newer (lifecycle.ts).
@@ -130,11 +140,6 @@ redis.call('ZADD', KEYS[5], ARGV[4], ARGV[5])
 return 1
 `;
 
-const PUR_TX_PREFIX = 'onesub:purchase:tx:';
-const PUR_USER_PREFIX = 'onesub:purchase:user:';
-const PUR_USER_PRODUCT_PREFIX = 'onesub:purchase:user_product:';
-const PUR_NON_CONSUMABLE_PREFIX = 'onesub:purchase:nc:';
-const PUR_ALL = 'onesub:purchase:all';
 
 /**
  * Keys per MGET when a store reads its whole keyspace (listAll, metrics,
@@ -185,14 +190,17 @@ async function accumulate<T, R>(
 export class RedisSubscriptionStore implements SubscriptionStore {
   readonly googleOutbox: GoogleOutbox;
 
-  constructor(private readonly redis: IORedis) {
-    this.googleOutbox = redisOutbox(redis);
+  private readonly keys: ReturnType<typeof redisKeys>;
+
+  constructor(private readonly redis: IORedis, prefix = '') {
+    this.keys = redisKeys(prefix);
+    this.googleOutbox = redisOutbox(redis, this.keys.JOBS);
   }
 
   async save(sub: SubscriptionInfo, job?: GoogleJob): Promise<void> {
     const score = Date.now();
-    const txKey = SUB_TX_PREFIX + sub.originalTransactionId;
-    const ownerKey = SUB_OWNER_PREFIX + sub.originalTransactionId;
+    const txKey = this.keys.SUB_TX_PREFIX + sub.originalTransactionId;
+    const ownerKey = this.keys.SUB_OWNER_PREFIX + sub.originalTransactionId;
 
     // The common path needs one round trip. For records predating the owner
     // key the script returns the old JSON without writing. Retrying checks
@@ -201,18 +209,18 @@ export class RedisSubscriptionStore implements SubscriptionStore {
       SAVE_SUBSCRIPTION_SCRIPT,
       6,
       txKey,
-      SUB_AS_OF_PREFIX + sub.originalTransactionId,
+      this.keys.SUB_AS_OF_PREFIX + sub.originalTransactionId,
       ownerKey,
-      SUB_USER_PREFIX + sub.userId,
-      SUB_ALL_SORTED,
-      JOBS,
+      this.keys.SUB_USER_PREFIX + sub.userId,
+      this.keys.SUB_ALL_SORTED,
+      this.keys.JOBS,
       JSON.stringify(sub),
       sub.stateAsOf ?? '',
       sub.userId,
       String(score),
       sub.originalTransactionId,
       legacyPrevUserId,
-      SUB_USER_PREFIX,
+      this.keys.SUB_USER_PREFIX,
       job ? JSON.stringify(job) : '',
     );
     const legacy = await save('');
@@ -222,33 +230,33 @@ export class RedisSubscriptionStore implements SubscriptionStore {
   }
 
   async getByUserId(userId: string): Promise<SubscriptionInfo | null> {
-    const userKey = SUB_USER_PREFIX + userId;
+    const userKey = this.keys.SUB_USER_PREFIX + userId;
     // ZREVRANGE 0 0 = most-recent (highest score)
     const ids = await this.redis.zrevrange(userKey, 0, 0);
     if (ids.length === 0) return null;
-    const raw = await this.redis.get(SUB_TX_PREFIX + ids[0]);
+    const raw = await this.redis.get(this.keys.SUB_TX_PREFIX + ids[0]);
     const sub = raw ? (JSON.parse(raw) as SubscriptionInfo) : null;
     return sub?.userId === userId ? sub : null;
   }
 
   async getAllByUserId(userId: string): Promise<SubscriptionInfo[]> {
-    const userKey = SUB_USER_PREFIX + userId;
+    const userKey = this.keys.SUB_USER_PREFIX + userId;
     const ids = await this.redis.zrevrange(userKey, 0, -1);
     if (ids.length === 0) return [];
-    const raws = await this.redis.mget(...ids.map((id) => SUB_TX_PREFIX + id));
+    const raws = await this.redis.mget(...ids.map((id) => this.keys.SUB_TX_PREFIX + id));
     return raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as SubscriptionInfo)
       .filter(row => row.userId === userId);
   }
 
   async getByTransactionId(txId: string): Promise<SubscriptionInfo | null> {
-    const raw = await this.redis.get(SUB_TX_PREFIX + txId);
+    const raw = await this.redis.get(this.keys.SUB_TX_PREFIX + txId);
     return raw ? (JSON.parse(raw) as SubscriptionInfo) : null;
   }
 
   async listAll(): Promise<SubscriptionInfo[]> {
     // ZREVRANGE on the sorted set gives newest-first order (vs random SMEMBERS).
-    const ids = await this.redis.zrevrange(SUB_ALL_SORTED, 0, -1);
-    return mgetJsonAll<SubscriptionInfo>(this.redis, SUB_TX_PREFIX, ids);
+    const ids = await this.redis.zrevrange(this.keys.SUB_ALL_SORTED, 0, -1);
+    return mgetJsonAll<SubscriptionInfo>(this.redis, this.keys.SUB_TX_PREFIX, ids);
   }
 
   // Metrics aggregates. Redis has no GROUP BY to push into, so these still read
@@ -257,13 +265,13 @@ export class RedisSubscriptionStore implements SubscriptionStore {
   // the whole table in one MGET reply and one array as listAll() does.
 
   private allSubscriptionIds(): Promise<string[]> {
-    return this.redis.zrange(SUB_ALL_SORTED, 0, -1);
+    return this.redis.zrange(this.keys.SUB_ALL_SORTED, 0, -1);
   }
 
   async aggregateActive(now: Date): Promise<ActiveSubscriptionAggregate> {
     return accumulate(
       this.redis,
-      SUB_TX_PREFIX,
+      this.keys.SUB_TX_PREFIX,
       await this.allSubscriptionIds(),
       createActiveSubscriptionAccumulator(now.getTime()),
     );
@@ -272,7 +280,7 @@ export class RedisSubscriptionStore implements SubscriptionStore {
   async aggregateStarted(query: MetricsRangeQuery): Promise<MetricsRangeAggregate> {
     return accumulate(
       this.redis,
-      SUB_TX_PREFIX,
+      this.keys.SUB_TX_PREFIX,
       await this.allSubscriptionIds(),
       createRangeAccumulator(rangeOptions(query, SUBSCRIPTIONS_STARTED)),
     );
@@ -281,7 +289,7 @@ export class RedisSubscriptionStore implements SubscriptionStore {
   async aggregateExpired(query: MetricsRangeQuery): Promise<MetricsRangeAggregate> {
     return accumulate(
       this.redis,
-      SUB_TX_PREFIX,
+      this.keys.SUB_TX_PREFIX,
       await this.allSubscriptionIds(),
       createRangeAccumulator(rangeOptions(query, SUBSCRIPTIONS_EXPIRED)),
     );
@@ -307,20 +315,20 @@ export class RedisSubscriptionStore implements SubscriptionStore {
     if (!hasSecondaryFilters) {
       // Fast path: pure pagination with no filter — O(log n + limit) via sorted set.
       const [ids, total] = await Promise.all([
-        this.redis.zrevrange(SUB_ALL_SORTED, offset, offset + limit - 1),
-        this.redis.zcard(SUB_ALL_SORTED),
+        this.redis.zrevrange(this.keys.SUB_ALL_SORTED, offset, offset + limit - 1),
+        this.redis.zcard(this.keys.SUB_ALL_SORTED),
       ]);
       if (ids.length === 0) return { items: [], total, limit, offset };
-      const raws = await this.redis.mget(...ids.map((id) => SUB_TX_PREFIX + id));
+      const raws = await this.redis.mget(...ids.map((id) => this.keys.SUB_TX_PREFIX + id));
       const items = raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as SubscriptionInfo);
       return { items, total, limit, offset };
     }
 
     // Slow path: secondary filters require full scan. Results come in
     // newest-first order. For >100k rows pair with Postgres or Redis Stack.
-    const allIds = await this.redis.zrevrange(SUB_ALL_SORTED, 0, -1);
+    const allIds = await this.redis.zrevrange(this.keys.SUB_ALL_SORTED, 0, -1);
     if (allIds.length === 0) return { items: [], total: 0, limit, offset };
-    const all = await mgetJsonAll<SubscriptionInfo>(this.redis, SUB_TX_PREFIX, allIds);
+    const all = await mgetJsonAll<SubscriptionInfo>(this.redis, this.keys.SUB_TX_PREFIX, allIds);
     const filtered = all.filter((s) => {
       if (opts.status && s.status !== opts.status) return false;
       if (opts.productId && s.productId !== opts.productId) return false;
@@ -334,13 +342,16 @@ export class RedisSubscriptionStore implements SubscriptionStore {
 export class RedisPurchaseStore implements PurchaseStore {
   readonly googleOutbox: GoogleOutbox;
 
-  constructor(private readonly redis: IORedis) {
-    this.googleOutbox = redisOutbox(redis);
+  private readonly keys: ReturnType<typeof redisKeys>;
+
+  constructor(private readonly redis: IORedis, prefix = '') {
+    this.keys = redisKeys(prefix);
+    this.googleOutbox = redisOutbox(redis, this.keys.JOBS);
   }
 
   // Recheck this value inside the committing Lua script. Older rows may lack a claim.
   private async observedHolder(userId: string, productId: string, transactionId: string): Promise<string | null> {
-    const holder = await this.redis.get(PUR_NON_CONSUMABLE_PREFIX + userId + ':' + productId);
+    const holder = await this.redis.get(this.keys.PUR_NON_CONSUMABLE_PREFIX + userId + ':' + productId);
     if (holder === transactionId) return holder;
     const other = holder ? await this.getPurchaseByTransactionId(holder) : null;
     if ((other?.type === 'non_consumable' && other.userId === userId && other.productId === productId) ||
@@ -351,11 +362,11 @@ export class RedisPurchaseStore implements PurchaseStore {
   }
 
   private async otherNonConsumable(userId: string, productId: string, transactionId: string): Promise<string | null> {
-    const ids = (await this.redis.smembers(PUR_USER_PRODUCT_PREFIX + userId + ':' + productId)).filter(
+    const ids = (await this.redis.smembers(this.keys.PUR_USER_PRODUCT_PREFIX + userId + ':' + productId)).filter(
       (id) => id !== transactionId,
     );
     if (ids.length === 0) return null;
-    const raws = await this.redis.mget(...ids.map((id) => PUR_TX_PREFIX + id));
+    const raws = await this.redis.mget(...ids.map((id) => this.keys.PUR_TX_PREFIX + id));
     for (const raw of raws) {
       const p = raw ? (JSON.parse(raw) as PurchaseInfo) : null;
       if (p?.type === 'non_consumable' && p.userId === userId && p.productId === productId) return p.transactionId;
@@ -364,11 +375,11 @@ export class RedisPurchaseStore implements PurchaseStore {
   }
 
   async savePurchase(purchase: PurchaseInfo, options?: PurchaseWrite): Promise<void> {
-    const txKey = PUR_TX_PREFIX + purchase.transactionId;
+    const txKey = this.keys.PUR_TX_PREFIX + purchase.transactionId;
 
     const { transactionId, productId, userId } = purchase;
     const nc = purchase.type === 'non_consumable';
-    const ncKey = PUR_NON_CONSUMABLE_PREFIX + userId + ':' + productId;
+    const ncKey = this.keys.PUR_NON_CONSUMABLE_PREFIX + userId + ':' + productId;
     const holder = nc ? await this.observedHolder(userId, productId, transactionId) : null;
 
     // A single script publishes the transaction, ownership, indexes and job.
@@ -388,8 +399,8 @@ export class RedisPurchaseStore implements PurchaseStore {
       redis.call('SADD', KEYS[4], ARGV[2])
       redis.call('SADD', KEYS[5], ARGV[2])
       return 1
-    `, 6, txKey, ncKey, PUR_USER_PREFIX + userId, PUR_USER_PRODUCT_PREFIX + userId + ':' + productId,
-    PUR_ALL, JOBS, JSON.stringify(purchase), transactionId, Date.parse(purchase.purchasedAt) || Date.now(),
+    `, 6, txKey, ncKey, this.keys.PUR_USER_PREFIX + userId, this.keys.PUR_USER_PRODUCT_PREFIX + userId + ':' + productId,
+    this.keys.PUR_ALL, this.keys.JOBS, JSON.stringify(purchase), transactionId, Date.parse(purchase.purchasedAt) || Date.now(),
     nc ? '1' : '0', holder ?? '', options?.job ? JSON.stringify(options.job) : '', Date.now());
     if (result === 1) return;
     if (typeof result !== 'string') throw purchaseConflict('NON_CONSUMABLE_ALREADY_OWNED');
@@ -410,8 +421,8 @@ export class RedisPurchaseStore implements PurchaseStore {
       redis.call('SADD', KEYS[4], ARGV[2])
       redis.call('SADD', KEYS[5], ARGV[2])
       return 1
-    `, 5, txKey, PUR_NON_CONSUMABLE_PREFIX + userId + ':' + existing.productId,
-    PUR_USER_PREFIX + userId, PUR_USER_PRODUCT_PREFIX + userId + ':' + existing.productId, PUR_ALL,
+    `, 5, txKey, this.keys.PUR_NON_CONSUMABLE_PREFIX + userId + ':' + existing.productId,
+    this.keys.PUR_USER_PREFIX + userId, this.keys.PUR_USER_PRODUCT_PREFIX + userId + ':' + existing.productId, this.keys.PUR_ALL,
     result, transactionId, Date.parse(existing.purchasedAt) || Date.now(), existingNc ? '1' : '0', claim ?? '');
     if (repaired === -1) throw purchaseConflict('NON_CONSUMABLE_ALREADY_OWNED');
     if (repaired === 0) throw new Error('Purchase changed during restore, retry');
@@ -419,9 +430,9 @@ export class RedisPurchaseStore implements PurchaseStore {
   }
 
   async getPurchasesByUserId(userId: string): Promise<PurchaseInfo[]> {
-    const ids = await this.redis.zrevrange(PUR_USER_PREFIX + userId, 0, -1);
+    const ids = await this.redis.zrevrange(this.keys.PUR_USER_PREFIX + userId, 0, -1);
     if (ids.length === 0) return [];
-    const raws = await this.redis.mget(...ids.map((id) => PUR_TX_PREFIX + id));
+    const raws = await this.redis.mget(...ids.map((id) => this.keys.PUR_TX_PREFIX + id));
     return raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as PurchaseInfo)
       .filter(row => row.userId === userId);
   }
@@ -438,9 +449,9 @@ export class RedisPurchaseStore implements PurchaseStore {
    * count is per-product, so this is small.
    */
   async getPurchasesForProduct(userId: string, productId: string): Promise<PurchaseInfo[]> {
-    const ids = await this.redis.smembers(PUR_USER_PRODUCT_PREFIX + userId + ':' + productId);
+    const ids = await this.redis.smembers(this.keys.PUR_USER_PRODUCT_PREFIX + userId + ':' + productId);
     if (ids.length === 0) return [];
-    const raws = await this.redis.mget(...ids.map((id) => PUR_TX_PREFIX + id));
+    const raws = await this.redis.mget(...ids.map((id) => this.keys.PUR_TX_PREFIX + id));
     return raws
       .filter((r): r is string => r != null)
       .map((r) => JSON.parse(r) as PurchaseInfo)
@@ -449,12 +460,12 @@ export class RedisPurchaseStore implements PurchaseStore {
   }
 
   async getPurchaseByTransactionId(txId: string): Promise<PurchaseInfo | null> {
-    const raw = await this.redis.get(PUR_TX_PREFIX + txId);
+    const raw = await this.redis.get(this.keys.PUR_TX_PREFIX + txId);
     return raw ? (JSON.parse(raw) as PurchaseInfo) : null;
   }
 
   async hasPurchased(userId: string, productId: string): Promise<boolean> {
-    const id = await this.redis.srandmember(PUR_USER_PRODUCT_PREFIX + userId + ':' + productId);
+    const id = await this.redis.srandmember(this.keys.PUR_USER_PRODUCT_PREFIX + userId + ':' + productId);
     if (!id) return false;
     const row = await this.getPurchaseByTransactionId(id);
     if (row?.userId === userId && row.productId === productId) return true;
@@ -462,19 +473,19 @@ export class RedisPurchaseStore implements PurchaseStore {
   }
 
   async reassignPurchase(transactionId: string, newUserId: string): Promise<boolean> {
-    const txKey = PUR_TX_PREFIX + transactionId;
+    const txKey = this.keys.PUR_TX_PREFIX + transactionId;
     const raw = await this.redis.get(txKey);
     if (!raw) return false;
     const existing = JSON.parse(raw) as PurchaseInfo;
     if (existing.userId === newUserId) return true;
     const nc = existing.type === 'non_consumable';
-    const target = PUR_NON_CONSUMABLE_PREFIX + newUserId + ':' + existing.productId;
+    const target = this.keys.PUR_NON_CONSUMABLE_PREFIX + newUserId + ':' + existing.productId;
     const holder = nc ? await this.observedHolder(newUserId, existing.productId, transactionId) : null;
 
     const updated: PurchaseInfo = { ...existing, userId: newUserId };
     const score = Date.parse(updated.purchasedAt) || Date.now();
-    const oldUserProductKey = PUR_USER_PRODUCT_PREFIX + existing.userId + ':' + existing.productId;
-    const newUserProductKey = PUR_USER_PRODUCT_PREFIX + newUserId + ':' + existing.productId;
+    const oldUserProductKey = this.keys.PUR_USER_PRODUCT_PREFIX + existing.userId + ':' + existing.productId;
+    const newUserProductKey = this.keys.PUR_USER_PRODUCT_PREFIX + newUserId + ':' + existing.productId;
 
     // Compare the observed row and destination claim before moving any indexes.
     // A refund between GET and EVAL must never recreate the deleted purchase.
@@ -491,8 +502,8 @@ export class RedisPurchaseStore implements PurchaseStore {
       redis.call('SREM', KEYS[4], ARGV[3])
       redis.call('SADD', KEYS[5], ARGV[3])
       return 1
-    `, 7, txKey, PUR_USER_PREFIX + existing.userId, PUR_USER_PREFIX + newUserId,
-    oldUserProductKey, newUserProductKey, PUR_NON_CONSUMABLE_PREFIX + existing.userId + ':' + existing.productId,
+    `, 7, txKey, this.keys.PUR_USER_PREFIX + existing.userId, this.keys.PUR_USER_PREFIX + newUserId,
+    oldUserProductKey, newUserProductKey, this.keys.PUR_NON_CONSUMABLE_PREFIX + existing.userId + ':' + existing.productId,
     target, raw, JSON.stringify(updated), transactionId, score, nc ? '1' : '0', holder ?? '');
     if (moved === -1) throw purchaseConflict('NON_CONSUMABLE_ALREADY_OWNED');
     if (moved === 0) return (await this.getPurchaseByTransactionId(transactionId))?.userId === newUserId;
@@ -500,7 +511,7 @@ export class RedisPurchaseStore implements PurchaseStore {
   }
 
   async deletePurchases(userId: string, productId: string): Promise<number> {
-    const ids = await this.redis.smembers(PUR_USER_PRODUCT_PREFIX + userId + ':' + productId);
+    const ids = await this.redis.smembers(this.keys.PUR_USER_PRODUCT_PREFIX + userId + ':' + productId);
     let deleted = 0;
     // A stale secondary index must never authorize deleting another owner's row.
     for (let i = 0; i < ids.length; i += 64) {
@@ -516,7 +527,7 @@ export class RedisPurchaseStore implements PurchaseStore {
   }
 
   private async deleteCurrent(transactionId: string, scope?: { userId: string; productId: string }): Promise<boolean> {
-    const txKey = PUR_TX_PREFIX + transactionId;
+    const txKey = this.keys.PUR_TX_PREFIX + transactionId;
     const raw = await this.redis.get(txKey);
     if (!raw) return false;
     const existing = JSON.parse(raw) as PurchaseInfo;
@@ -529,23 +540,23 @@ export class RedisPurchaseStore implements PurchaseStore {
       redis.call('SREM', KEYS[3], ARGV[2])
       redis.call('SREM', KEYS[4], ARGV[2])
       return 1
-    `, 5, txKey, PUR_USER_PREFIX + existing.userId,
-    PUR_USER_PRODUCT_PREFIX + existing.userId + ':' + existing.productId, PUR_ALL,
-    PUR_NON_CONSUMABLE_PREFIX + existing.userId + ':' + existing.productId, raw, transactionId);
+    `, 5, txKey, this.keys.PUR_USER_PREFIX + existing.userId,
+    this.keys.PUR_USER_PRODUCT_PREFIX + existing.userId + ':' + existing.productId, this.keys.PUR_ALL,
+    this.keys.PUR_NON_CONSUMABLE_PREFIX + existing.userId + ':' + existing.productId, raw, transactionId);
     if (removed === 0 && await this.redis.get(txKey)) throw new Error('Purchase changed during refund, retry');
     return removed === 1;
   }
 
   async listAll(): Promise<PurchaseInfo[]> {
-    const ids = await this.redis.smembers(PUR_ALL);
-    return mgetJsonAll<PurchaseInfo>(this.redis, PUR_TX_PREFIX, ids);
+    const ids = await this.redis.smembers(this.keys.PUR_ALL);
+    return mgetJsonAll<PurchaseInfo>(this.redis, this.keys.PUR_TX_PREFIX, ids);
   }
 
   async aggregateNonConsumable(): Promise<NonConsumablePurchaseAggregate> {
     return accumulate(
       this.redis,
-      PUR_TX_PREFIX,
-      await this.redis.smembers(PUR_ALL),
+      this.keys.PUR_TX_PREFIX,
+      await this.redis.smembers(this.keys.PUR_ALL),
       createNonConsumableAccumulator(),
     );
   }
@@ -553,8 +564,8 @@ export class RedisPurchaseStore implements PurchaseStore {
   async aggregateStarted(query: MetricsRangeQuery): Promise<MetricsRangeAggregate> {
     return accumulate(
       this.redis,
-      PUR_TX_PREFIX,
-      await this.redis.smembers(PUR_ALL),
+      this.keys.PUR_TX_PREFIX,
+      await this.redis.smembers(this.keys.PUR_ALL),
       createRangeAccumulator(rangeOptions(query, PURCHASES_STARTED)),
     );
   }
@@ -610,15 +621,16 @@ export class RedisWebhookEventStore implements WebhookEventStore {
   constructor(
     private readonly redis: IORedis,
     private readonly ttlSeconds = DEFAULT_WEBHOOK_TTL_SECONDS,
+    private readonly prefix = '',
   ) {}
 
   async markIfNew(provider: 'apple' | 'google', eventId: string): Promise<boolean> {
-    const key = WEBHOOK_EVENT_PREFIX + provider + ':' + eventId;
+    const key = this.prefix + WEBHOOK_EVENT_PREFIX + provider + ':' + eventId;
     const result = await this.redis.set(key, '1', 'EX', this.ttlSeconds, 'NX');
     return result === 'OK';
   }
 
   async unmark(provider: 'apple' | 'google', eventId: string): Promise<void> {
-    await this.redis.del(WEBHOOK_EVENT_PREFIX + provider + ':' + eventId);
+    await this.redis.del(this.prefix + WEBHOOK_EVENT_PREFIX + provider + ':' + eventId);
   }
 }

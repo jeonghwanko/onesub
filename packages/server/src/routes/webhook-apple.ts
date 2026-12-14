@@ -1,3 +1,4 @@
+import { tenantContext } from '../tenant-context.js';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import type {
@@ -97,6 +98,7 @@ export async function processAppleNotification(
   // than whichever app happens to be the default.
   const appleConfigForApp = getAppRegistry(config).configFor({ bundleId }).apple;
 
+  if (tenantContext.getStore() && (!bundleId || !appleConfigForApp)) throw new Error('Apple webhook bundle mismatch');
   const mapped = mapAppleNotificationStatus(notificationType, subtype);
   const finalStatus: SubscriptionInfo['status'] = mapped ?? status;
   // In a billing grace period the paid period has ended, yet Apple says to keep
@@ -251,6 +253,34 @@ export async function handleAppleWebhook(
     return;
   }
 
+  let decoded: Awaited<ReturnType<typeof decodeAppleNotification>>;
+  try {
+    decoded = await decodeAppleNotification(payload, config.apple?.skipJwsVerification);
+  } catch (err) {
+    log.error('[onesub/webhook/apple] Failed to decode notification data', {
+      notificationUUID: payload.notificationUUID,
+      notificationType: payload.notificationType,
+      err,
+    });
+    sendError(res, 500, ONESUB_ERROR_CODE.WEBHOOK_PROCESSING_FAILED, 'Failed to process notification');
+    return;
+  }
+  if (!decoded) {
+    res.status(200).json({ received: true });
+    return;
+  }
+
+  // Signature verification proves the notification came from Apple — not that it
+  // is for an app we serve. Resolve the notification's bundleId against the app
+  // registry, so a multi-app instance accepts every app it is configured for and
+  // still rejects everything else.
+  const notifiedApp = getAppRegistry(config).configFor({ bundleId: decoded.bundleId });
+  if ((tenantContext.getStore() && !decoded.bundleId) || (decoded.bundleId && !notifiedApp.apple)) {
+    log.warn('[onesub/webhook/apple] No app configured for bundleId', { bundleId: decoded.bundleId });
+    sendError(res, 400, ONESUB_ERROR_CODE.BUNDLE_ID_MISMATCH, 'Bundle ID mismatch');
+    return;
+  }
+
   // Idempotency gate. Runs BEFORE any enqueue, so in queue mode duplicate
   // deliveries never produce a second job (complemented by the queue-level
   // jobId dedup below). Capture the marked id once here — it is the only id
@@ -266,37 +296,6 @@ export async function handleAppleWebhook(
       return;
     }
     markedEventId = payload.notificationUUID;
-  }
-
-  // Runs after the event is marked, so a throw here must release the mark —
-  // otherwise Apple's retry is deduped and the event is lost.
-  let decoded: Awaited<ReturnType<typeof decodeAppleNotification>>;
-  try {
-    decoded = await decodeAppleNotification(payload, config.apple?.skipJwsVerification);
-  } catch (err) {
-    log.error('[onesub/webhook/apple] Failed to decode notification data', {
-      notificationUUID: payload.notificationUUID,
-      notificationType: payload.notificationType,
-      err,
-    });
-    await unmarkWebhookEvent(webhookEventStore, 'apple', markedEventId);
-    sendError(res, 500, ONESUB_ERROR_CODE.WEBHOOK_PROCESSING_FAILED, 'Failed to process notification');
-    return;
-  }
-  if (!decoded) {
-    res.status(200).json({ received: true });
-    return;
-  }
-
-  // Signature verification proves the notification came from Apple — not that it
-  // is for an app we serve. Resolve the notification's bundleId against the app
-  // registry, so a multi-app instance accepts every app it is configured for and
-  // still rejects everything else.
-  const notifiedApp = getAppRegistry(config).configFor({ bundleId: decoded.bundleId });
-  if (decoded.bundleId && !notifiedApp.apple) {
-    log.warn('[onesub/webhook/apple] No app configured for bundleId', { bundleId: decoded.bundleId });
-    sendError(res, 400, ONESUB_ERROR_CODE.BUNDLE_ID_MISMATCH, 'Bundle ID mismatch');
-    return;
   }
 
   const stateAsOf = snapshotTimeFromEpochMs(payload.signedDate);
