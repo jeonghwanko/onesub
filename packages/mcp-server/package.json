@@ -34,7 +34,7 @@
     "url": "https://github.com/jeonghwanko/onesub.git",
     "directory": "packages/mcp-server"
   },
-  "homepage": "https://onesub.pryzm.gg",
+  "homepage": "https://onesub.oddbout.com",
   "publishConfig": {
     "access": "public"
   },

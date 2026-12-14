@@ -33,7 +33,7 @@
     "url": "https://github.com/jeonghwanko/onesub.git",
     "directory": "packages/providers"
   },
-  "homepage": "https://onesub.pryzm.gg",
+  "homepage": "https://onesub.oddbout.com",
   "publishConfig": {
     "access": "public"
   },

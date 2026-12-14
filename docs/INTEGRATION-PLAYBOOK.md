@@ -6,6 +6,10 @@
 
 ## 다른 레포에서 시작하기
 
+[공식 사이트](https://onesub.oddbout.com/)의 [호스팅 API](HOSTED-API.md)는 조회 전용이다.
+서버 간 조회 기준 주소는 `https://onesub.oddbout.com/api`다. 결제 검증과 웹훅은 별도 배포가
+필요하다. 앱 SDK에 조회용 토큰을 넣거나 이 주소를 모의 서버로 사용하지 않는다.
+
 외부에서 앱 저장소를 공유받았다면 [기본 셋업 접수 양식](REPOSITORY-ONBOARDING-PLAYBOOK.md)으로
 대상 앱과 변경 권한부터 확인한다.
 
