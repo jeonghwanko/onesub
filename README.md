@@ -21,7 +21,9 @@
 </p>
 
 <p align="center">
-  <a href="https://onesub.pryzm.gg"><strong>onesub.pryzm.gg</strong></a>
+  <a href="https://onesub.oddbout.com"><strong>onesub.oddbout.com</strong></a>
+  · <a href="docs/HOSTED-API.md">Hosted API (read only)</a>
+  · <a href="https://onesub.oddbout.com/setup/">Setup help</a>
 </p>
 
 ---

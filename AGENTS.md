@@ -38,7 +38,7 @@ copy Pro sources into this repository. See `docs/UNITY-PRO.md` for the compatibi
 | `bench` | k6 status/webhook load tests, run by the scheduled `bench` workflow |
 | `scripts` | Dependency-free repository checks such as `validate-docs.mjs` and `validate-package-contents.mjs` |
 | `docs` | Architecture, security, deployment, migration, receipt-error, and Unity boundary documentation |
-| `site` | Source of the static landing page at `onesub.pryzm.gg`. One self-contained `index.html`, no build step. Deliberately not an npm workspace. **This repository does not deploy it** — the page is copied into `findthem/apps/web/onesub/` and shipped by that repository's CI to a shared EC2/nginx host; see `site/README.md` |
+| `site` | Bilingual landing page and hosted gateway routing helper for `onesub.oddbout.com`. No build step or npm workspace. See `site/README.md` for tests and deployment. |
 
 The two Unity packages are UPM packages, not npm workspaces; `packages/godot` is a copy-in Godot
 addon, not a workspace either. `validate-unity-packages.ps1` lives at

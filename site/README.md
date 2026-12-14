@@ -1,78 +1,32 @@
-# site
+# OneSub website
 
-The static landing page served at <https://onesub.pryzm.gg>.
+[onesub.oddbout.com](https://onesub.oddbout.com/) serves a bilingual landing page.
+The website has no build step or npm dependencies. Open [index.html](index.html) for a local preview.
+English is the default. Use `?lang=ko` or the language button for Korean.
+The [share image](og.png) is a 1200 × 630 rendering of the English hero.
 
-One self-contained HTML file. No build step, no dependencies, no framework.
+## Verify and deploy
 
-| File | Role |
-|---|---|
-| `index.html` | The entire page — inline CSS and JS |
-| `og.png` | Open Graph / Twitter card image |
-
-## Preview locally
+Run from the repository root with Node.js 22.13+.
 
 ```bash
-npx serve site
-# or
-python3 -m http.server 8080 --directory site
+node --test site/routes.test.mjs
+npm run docs:check
 ```
 
-Then open <http://localhost:8080>. There is nothing to compile — editing `index.html` and
-reloading is the whole loop.
+Deploy [routes.mjs](routes.mjs), [index.html](index.html) and [og.png](og.png) together.
+The hosted gateway loads the files at startup. A Git push does not deploy this site.
+Call `serveSite(req, res, fail)` after HTTPS, host and body checks, before the existing GET
+allowlist, authentication and rate limiter. Return immediately when it returns true.
+For false, check the resulting request path against the existing allowlist before proxying.
+Do not mount the directory as a static file server. The helper serves only the page and preview.
+It generates the content security policy from the inline script and style. Keep one of each.
 
-## How it gets deployed
+Stage the new files on an isolated listener. Check both languages, the links to the docs and
+setup sections, and the [hosted API](../docs/HOSTED-API.md) with and without its prefix.
+Compare authorized results for a synthetic user. Verify unauthenticated status access stays
+denied. Switch the gateway to the tested files and repeat the checks over HTTPS.
+If any check fails, restore the previous gateway and assets together and verify legacy reads.
 
-This directory is the **source of truth**, but it is not what the web server reads. The page is
-served from a shared EC2 host that a different repository deploys:
-
-```
-onesub/site/index.html          ← you edit here
-        │  copy
-        ▼
-findthem/apps/web/onesub/       ← committed there, deployed by its CI
-        │  ci.yml: cp -r apps/web/onesub/. /var/www/onesub/
-        ▼
-EC2 /var/www/onesub/            ← nginx :3000 (findthem/deploy/onesub.pryzm.gg.conf)
-        ▲
-    pryzm unified ALB (443, SNI cert admin_alb_onesub, host-header rule admin_hosts_6)
-        ▲
-    Route53 CNAME onesub.pryzm.gg  (svl-devops .../pryzm/live/server/admin-alb.tf alb_2_26)
-```
-
-So publishing a change is two commits:
-
-```bash
-# 1. edit and verify here
-$EDITOR site/index.html
-npx serve site
-
-# 2. copy into the deploying repo and push it
-cp site/index.html site/og.png ../findthem/apps/web/onesub/
-cd ../findthem && git add apps/web/onesub && git commit && git push   # CI deploys on master
-```
-
-Nothing verifies that the two copies agree — if the page looks stale in production, diff
-`site/index.html` against `findthem/apps/web/onesub/index.html` first.
-
-Response headers (CSP, `X-Frame-Options`, cache control) live in the nginx vhost at
-`findthem/deploy/onesub.pryzm.gg.conf`, not in this directory. If you add an external asset host,
-the CSP `img-src` / `script-src` there has to allow it or the browser will block it silently.
-
-## Editing rules
-
-This page is marketing copy for a product whose behaviour is defined elsewhere. Two rules keep it
-from drifting into fiction:
-
-1. **Take claims from the source, don't invent them.** Copy comes from the root
-   [`README.md`](../README.md) and [`docs/blog/why-i-built-onesub.md`](../docs/blog/why-i-built-onesub.md).
-   API snippets must match the real signatures — `subscribe()` takes no argument (the product id
-   comes from the Provider config), and `hasEntitlement(id)` is a synchronous boolean, not a promise.
-2. **No version numbers in prose.** Package versions are rendered from live shields.io npm badges,
-   per the "avoid volatile claims" rule in [`AGENTS.md`](../AGENTS.md).
-
-`site/` is deliberately **not** an npm workspace. Adding it to the root `workspaces` array would
-pull it into `npm run build`, `type-check`, `package:check`, and `audit:prod` for no benefit.
-
-Both languages are present in the DOM at once and CSS hides one, so crawlers index the English and
-Korean copy from a single URL. When you add a translatable string, add both `<span lang="en">` and
-`<span lang="ko">` variants — a missing half renders as a blank gap in that language.
+Keep API claims aligned with the hosted allowlist. Check self-hosted features against the
+[server reference](../packages/server/README.md) before publishing copy.
