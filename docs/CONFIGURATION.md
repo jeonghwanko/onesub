@@ -163,6 +163,8 @@ one of `apple` or `google`, and `storage`. Choose `{ kind: 'postgres', url, pool
 with optional pool limits, `{ kind: 'redis' }` with the outer client, or
 `{ kind: 'memory' }` in development. Per-tenant `entitlements` and
 `refundPolicy` use the normal server options. No default tenant is selected.
+Each tenant can set `onPurchaseReversal` to record full one-time refunds
+before deletion. See [delivery and retry semantics](TENANCY.md#trust-boundaries).
 
 The Unity client sends `Application.identifier` as `appId`. The Godot addon sends its `app_id`
 option as `appId` (see [the Godot guide](GODOT-INTEGRATION.md)). The React Native provider sends
