@@ -33,13 +33,15 @@ p,li{color:var(--sub)}.hero p{max-width:48ch;font-size:18px}
 .hero p.hero-note{font-size:14px;margin-top:9px}
 .preview{border:1px solid #514167;border-radius:18px;background:#171326;overflow:hidden;box-shadow:0 18px 48px #07060c55}
 .preview p{font-size:14px}.preview>div{padding:16px 20px}.preview>div+div{border-top:1px solid var(--line)}
+.preview ul{margin:8px 0 0;padding-inline-start:20px;font-size:15px}.preview li+li{margin-top:6px}
+.contact-note{margin-top:16px;font-size:14px}.resources{font-size:14px}.resources a{display:inline-block}
 .preview strong{display:block;font-size:17px;margin-top:5px}.preview .sample{font-size:11px}
 .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
 .steps article{padding:20px;border:1px solid var(--line);border-radius:13px;background:#12101b}
 .steps h3{margin-top:10px}section.wrap{padding-block:48px;border-bottom:1px solid var(--line)}
-.contact{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}.contact ul{margin:8px 0 0;padding-inline-start:22px}
+
 footer{border:0}footer .wrap{color:var(--sub);font-size:14px}
-@media(max-width:730px){.hero>.wrap,.contact{grid-template-columns:minmax(0,1fr);gap:24px}.hero>.wrap{padding-block:40px}.steps{grid-template-columns:minmax(0,1fr)}section.wrap{padding-block:33px}}
+@media(max-width:730px){.hero>.wrap{grid-template-columns:minmax(0,1fr);gap:24px}.hero>.wrap{padding-block:40px}.steps{grid-template-columns:minmax(0,1fr)}section.wrap{padding-block:33px}}
 </style>
 </head>
 <body>
@@ -47,41 +49,31 @@ footer{border:0}footer .wrap{color:var(--sub);font-size:14px}
 <main>
 <section class="hero"><div class="wrap">
 <div>
-<p class="eyebrow">For mobile development teams</p>
-<h1>Ship in-app purchases on <em>your client’s backend.</em></h1>
-<p>One Expo app, one product, both stores. We help you integrate OneSub, check purchase and restore in sandbox, and hand over the code and runbook.</p>
-<a class="cta" href="#contact">Request a paid pilot</a>
-<p class="hero-note">No payment to inquire. We agree on a fixed quote and send a PayPal invoice before work starts.</p>
+<p class="eyebrow">For Expo teams</p>
+<h1>Add in-app purchases to <em>your Expo app.</em></h1>
+<p>One product on the App Store and Google Play. Purchase verification runs on your client’s backend.</p>
+<a class="cta" href="#contact">How to request a quote</a>
+<p class="hero-note">Free inquiry. Paid integration.</p>
 </div>
-<aside class="preview" aria-label="What the pilot covers">
-<div><p class="sample">Pilot scope · example</p><strong>App Store + Google Play</strong><p>Start with one product in a new Expo app.</p></div>
-<div><p class="sample">Deployment</p><strong>Your client’s server</strong><p>Purchase verification and entitlement data stay on infrastructure your team controls.</p></div>
-<div><p class="sample">Acceptance</p><strong>Purchase, restore, retry</strong><p>Agree on the expected access changes before testing. No live charges in the pilot.</p></div>
+<aside class="preview" aria-label="Pilot deliverables">
+<div><p class="sample">What you get</p>
+<ul><li>Integration code for both stores</li><li>Sandbox checks for purchases, restores where supported, and retries without duplicate grants</li><li>Deployment and troubleshooting notes</li></ul></div>
+<div><p>Moving existing subscribers? We scope migration separately.</p></div>
 </aside>
 </div></section>
-<section class="wrap" aria-labelledby="scope"><p class="eyebrow">What you get</p><h2 id="scope">A handoff your team can run.</h2>
+<section class="wrap" id="contact" aria-labelledby="contact-title">
+<h2 id="contact-title">From first email to kickoff</h2>
 <div class="steps">
-<article><p class="sample">01 · Fit</p><h3>Scope the app</h3><p>Confirm the billing library, backend, store accounts and product type. Existing subscriber migration is scoped separately.</p></article>
-<article><p class="sample">02 · Verify</p><h3>Test both stores</h3><p>Agree on purchase, restore where applicable and retry behavior. Verify that a retry does not grant the same purchase twice.</p></article>
-<article><p class="sample">03 · Handoff</p><h3>Keep the code</h3><p>Receive integration changes, a record of sandbox checks, and deployment and troubleshooting notes. You keep operating the server.</p></article>
+<article><p class="sample">01 · Inquire</p><h3>Tell us what you’re shipping</h3><p>Reply to the email that brought you here with your backend, first product, and target launch date.</p></article>
+<article><p class="sample">02 · Agree</p><h3>Review a fixed quote</h3><p>We agree by email on scope, price, timeline, what we’ll verify, and when each payment is due.</p></article>
+<article><p class="sample">03 · Pay</p><h3>Pay the PayPal invoice</h3><p>After you approve the quote, we email a private PayPal invoice for the upfront amount. Work starts when it clears. Any balance is due as agreed.</p></article>
 </div>
+<p class="contact-note">Keep project details in the email thread. Don’t send credentials, receipts, or customer data.</p>
 </section>
-<section class="wrap" aria-labelledby="process"><p class="eyebrow">From first email to handoff</p><h2 id="process">How the paid pilot works</h2>
-<div class="steps">
-<article><p class="sample">01 · Ask</p><h3>Tell us what you’re shipping</h3><p>Share your app stack, first in-app product, and target launch. We’ll discuss fit and scope by email. There’s no charge for the inquiry.</p></article>
-<article><p class="sample">02 · Agree and pay</p><h3>Review a fixed quote</h3><p>We agree on scope, price, timeline, what counts as done, and when payments are due. Once you approve, we email a private PayPal invoice link for the agreed upfront amount. Pay through that link; no payment details by email.</p></article>
-<article><p class="sample">03 · Verify and hand off</p><h3>Review the sandbox results</h3><p>We start once the upfront payment clears. You review the agreed sandbox checks and receive the code and runbook. Any remaining balance is invoiced at the milestone in your quote.</p></article>
-</div>
-</section>
-<section class="wrap" aria-labelledby="evidence"><p class="eyebrow">See the project</p><h2 id="evidence">Try the public local demo.</h2>
-<p>The open-source toolkit can be tested with mock receipts without store credentials. The demo does not prove a live store purchase or a production deployment.</p>
-<p><a href="https://github.com/jeonghwanko/onesub/blob/master/docs/TESTING.md">Read the test guide</a> · <a href="https://github.com/jeonghwanko/onesub">View the MIT-licensed code</a></p>
-</section>
-<section class="wrap contact" id="contact" aria-labelledby="contact-title"><div><p class="eyebrow">Next step</p><h2 id="contact-title">Have a project coming up?</h2>
-<p>If you received this link by email, reply to that message to request a quote. Keep project details in that private email thread. For general technical questions, <a href="/setup">see OneSub’s setup help</a>.</p></div>
-<div><h3>Tell us three things</h3><ul><li>Your framework and the stores you’re targeting.</li><li>The first in-app product you want to ship.</li><li>Where purchase verification should run and when you plan to launch.</li></ul><p>Please don’t send credentials, receipts, or customer data.</p></div>
+<section class="wrap resources" aria-label="Developer resources">
+<p><a href="https://github.com/jeonghwanko/onesub/blob/master/docs/TESTING.md">Mock-receipt test guide</a> · <a href="https://github.com/jeonghwanko/onesub">Source code (MIT)</a> · <a href="/setup">Public technical help</a></p>
 </section>
 </main>
-<footer><div class="wrap"><a class="brand" href="/">OneSub</a><span>Open source · MIT</span><a href="/docs">Developer docs</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="/">OneSub</a></div></footer>
 </body>
 </html>
