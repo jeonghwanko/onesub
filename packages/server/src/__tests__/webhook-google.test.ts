@@ -10,14 +10,16 @@
  *   - verifyGooglePushToken unit (no network required for invalid tokens)
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import * as jose from 'jose';
+vi.mock('jose', { spy: true });
 import express from 'express';
 import type { OneSubServerConfig, SubscriptionInfo } from '@onesub/shared';
 import { SUBSCRIPTION_STATUS } from '@onesub/shared';
 import { createWebhookRouter } from '../routes/webhook.js';
 import { InMemorySubscriptionStore, InMemoryPurchaseStore } from '../store.js';
 import { InMemoryWebhookEventStore } from '../webhook-events.js';
-import { verifyGooglePushToken } from '../routes/webhook-google.js';
+import { processGoogleNotification, verifyGooglePushToken } from '../routes/webhook-google.js';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -126,6 +128,31 @@ describe('Google webhook — input validation', () => {
 // ── pushAudience authentication ───────────────────────────────────────────────
 
 describe('Google webhook — pushAudience authentication', () => {
+  it('requires the target service account before marking the delivery as processed', async () => {
+    const store = new InMemorySubscriptionStore();
+    await store.save(sampleSub());
+    const server = buildServer({
+      database: { url: '' },
+      apps: ['a', 'b'].map(id => ({
+        id, google: { packageName: 'com.example.' + id, pushAudience: 'shared',
+          pushServiceAccountEmail: id + '@example.org' },
+      })),
+    }, store, new InMemoryWebhookEventStore());
+    const body = googlePushBody(3, 'tok_g', { packageName: 'com.example.b' });
+    const verify = vi.mocked(jose.jwtVerify).mockImplementation(async token => ({
+      protectedHeader: { alg: 'RS256' }, payload: { email: token + '@example.org', email_verified: true },
+      key: new Uint8Array(),
+    }));
+    try {
+      expect((await server.request(body, { authorization: 'Bearer a' })).status).toBe(401);
+      expect((await store.getByTransactionId('tok_g'))?.status).toBe('active');
+      expect((await server.request(body, { authorization: 'Bearer b' })).status).toBe(200);
+      expect((await store.getByTransactionId('tok_g'))?.status).toBe('canceled');
+    } finally {
+      verify.mockRestore();
+    }
+  });
+
   const configWithAudience: OneSubServerConfig = {
     google: { packageName: 'com.example.app', pushAudience: 'https://myapp.example.com' },
     database: { url: '' },
@@ -185,6 +212,46 @@ describe('verifyGooglePushToken', () => {
 // ── Package name validation ───────────────────────────────────────────────────
 
 describe('Google webhook — package name mismatch', () => {
+  it('rejects malformed refunds before deduplication and on queue replay', async () => {
+    const store = new InMemorySubscriptionStore();
+    const events = new InMemoryWebhookEventStore();
+    const server = buildServer(baseConfig, store, events);
+    const voided = { productType: 3, refundType: 1, purchaseToken: 'tok', orderId: 'order' };
+    const data = Buffer.from(JSON.stringify({
+      packageName: 'com.example.app', voidedPurchaseNotification: voided,
+    })).toString('base64');
+    expect((await server.request({ message: { data, messageId: 'bad' } })).status).toBe(400);
+    expect(await events.markIfNew('google', 'bad')).toBe(true);
+    const purchases = new InMemoryPurchaseStore();
+    const remove = vi.spyOn(purchases, 'deletePurchaseByTransactionId');
+    await expect(processGoogleNotification({
+      kind: 'voided', voided: { ...voided, packageName: 'com.example.app' } as never,
+    }, baseConfig, store, purchases)).rejects.toThrow(/refund/i);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'alias', 'com.example.ios'])('rejects a non-package identity %j', async (packageName) => {
+    const store = new InMemorySubscriptionStore();
+    await store.save(sampleSub());
+    const server = buildServer({
+      ...baseConfig, defaultAppId: 'alias', apple: { bundleId: 'com.example.ios' },
+    }, store);
+    const resp = await server.request(googlePushBody(3, 'tok_g', { packageName }));
+    expect(resp.status).toBe(400);
+    expect((await store.getByTransactionId('tok_g'))?.status).toBe('active');
+  });
+
+  it('refuses queued refunds for a package removed since enqueue', async () => {
+    const store = new InMemorySubscriptionStore();
+    await store.save(sampleSub());
+    await expect(processGoogleNotification({
+      kind: 'voided',
+      voided: { packageName: 'com.old.app', purchaseToken: 'tok_g', orderId: 'old',
+        productType: 1, refundType: 1 },
+    }, baseConfig, store, new InMemoryPurchaseStore())).rejects.toThrow(/package/i);
+    expect((await store.getByTransactionId('tok_g'))?.status).toBe('active');
+  });
+
   it('returns 400 when notification packageName does not match config', async () => {
     const store = new InMemorySubscriptionStore();
     const server = buildServer(baseConfig, store);

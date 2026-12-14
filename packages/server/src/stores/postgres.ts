@@ -23,12 +23,12 @@ import { log } from '../logger.js';
  * back to an older snapshot (lifecycle.ts) inside the statement itself, so
  * concurrent deliveries cannot both pass a check and race.
  */
-const SAVE_SUBSCRIPTION_SQL = `INSERT INTO onesub_subscriptions
+const saveSubscriptionSql = (pool: PostgresPool) => `INSERT INTO ${pool.schema}onesub_subscriptions
          (original_transaction_id, user_id, product_id, platform, status,
           expires_at, purchased_at, will_renew, linked_purchase_token,
           auto_resume_time, state_as_of, grace_period_expires_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
-       ON CONFLICT (original_transaction_id) DO UPDATE SET
+       ON CONFLICT (${pool.tenantId ? 'app_id, ' : ''}original_transaction_id) DO UPDATE SET
          user_id    = EXCLUDED.user_id,
          product_id = EXCLUDED.product_id,
          platform   = EXCLUDED.platform,
@@ -114,7 +114,11 @@ export class PostgresPool {
   private opening: Promise<Pool> | undefined;
   private readonly limits: PostgresPoolOptions & { maxWaiting: number };
 
-  constructor(private readonly url: string, options: PostgresPoolOptions = {}) {
+  private readonly verified = new WeakSet<import('pg').PoolClient>();
+  private readonly statements = new Map<string, string>();
+
+  constructor(private readonly url: string, options: PostgresPoolOptions = {}, readonly tenantId?: string) {
+    if (tenantId !== undefined && !/^[a-z][a-z0-9_]{0,47}$/.test(tenantId)) throw new Error('Invalid tenant id');
     this.limits = { max: 4, maxWaiting: 128, connectionTimeoutMillis: 5000, ...options };
     for (const [field, value] of Object.entries(this.limits)) {
       if (!Number.isSafeInteger(value) || value < 1 || value > 2147483647) {
@@ -132,8 +136,39 @@ export class PostgresPool {
     if (pool.waitingCount - pool.idleCount >= this.limits.maxWaiting) {
       throw new StoreBusyError('PostgreSQL queue full');
     }
-    return pool.query<T>(sql, values);
+    if (!this.tenantId) return pool.query<T>(sql, values);
+    // A separate login per tenant pins identity for the connection lifetime.
+    // Never return a misconfigured connection to the pool.
+    const client = await pool.connect();
+    try {
+      if (!this.verified.has(client)) {
+        const check = await client.query(
+          `SELECT current_user::text = $1 AND session_user = current_user
+            AND row_security_active('onesub_mt.onesub_subscriptions')
+            AND row_security_active('onesub_mt.onesub_purchases')
+            AND row_security_active('onesub_mt.onesub_google_jobs') AS safe`,
+          ['onesub_app_' + this.tenantId],
+        );
+        if (!check.rows[0]?.safe) throw new Error('Tenant login or RLS mismatch');
+        this.verified.add(client);
+      }
+      // Reuse plans for fixed store statements. Bound the number of names
+      // even when a host uses this pool for ad-hoc parameterized queries.
+      if (values?.length) {
+        let name = this.statements.get(sql);
+        if (!name && this.statements.size < 64) {
+          name = 'onesub_' + this.statements.size;
+          this.statements.set(sql, name);
+        }
+        if (name) return await client.query<T>({ name, text: sql, values });
+      }
+      return await client.query<T>(sql, values);
+    } finally {
+      client.release(!this.verified.has(client));
+    }
   }
+
+  get schema(): string { return this.tenantId ? 'onesub_mt.' : ''; }
 
   async close(): Promise<void> {
     const opening = this.opening;
@@ -158,17 +193,20 @@ abstract class PostgresStore {
   }
 }
 
-// Both stores may initialize the same database in parallel. Serializing this
-// shared DDL avoids a pg_type uniqueness race on first boot. The simple
-// multi-statement query keeps the advisory lock until the DDL commits.
-const INIT_GOOGLE_JOBS = "SELECT pg_advisory_xact_lock(hashtext('onesub_google_jobs')); " + GOOGLE_JOBS_SCHEMA_SQL;
+// Replicas can race on any CREATE TABLE, even with IF NOT EXISTS. Keep
+// the existing lock key for rolling upgrades and run all DDL in one
+// simple query so the transaction lock spans both tables.
+function initSchemaSql(schema: string): string {
+  return "SELECT pg_advisory_xact_lock(hashtext('onesub_google_jobs')); " +
+    schema + '\n' + GOOGLE_JOBS_SCHEMA_SQL;
+}
 
 // Only a row actually written by the statement produces a job. Either
 // both changes commit or neither does, even if the outbox DDL is missing.
-function withJob(sql: string, values: unknown[], job?: GoogleJob): [string, unknown[]] {
+function withJob(pool: PostgresPool, sql: string, values: unknown[], job?: GoogleJob): [string, unknown[]] {
   if (!job) return [sql, values];
   return [
-    'WITH saved AS (' + sql + ') INSERT INTO onesub_google_jobs (payload) SELECT $' +
+    'WITH saved AS (' + sql + ') INSERT INTO ' + pool.schema + 'onesub_google_jobs (payload) SELECT $' +
       (values.length + 1) + '::jsonb FROM saved RETURNING id',
     [...values, job],
   ];
@@ -178,15 +216,15 @@ function postgresOutbox(pool: PostgresPool): GoogleOutbox {
   return {
     async lease() {
       const { rows } = await pool.query<{ id: string; payload: GoogleJob }>(
-        `UPDATE onesub_google_jobs SET available_at = NOW() + INTERVAL '2 minutes'
-         WHERE id = (SELECT id FROM onesub_google_jobs WHERE available_at <= NOW()
+        `UPDATE ${pool.schema}onesub_google_jobs SET available_at = NOW() + INTERVAL '2 minutes'
+         WHERE id = (SELECT id FROM ${pool.schema}onesub_google_jobs WHERE available_at <= NOW()
                      ORDER BY available_at LIMIT 1 FOR UPDATE SKIP LOCKED)
          RETURNING id, payload`,
       );
       return rows[0];
     },
     async complete(id) {
-      await pool.query('DELETE FROM onesub_google_jobs WHERE id = $1', [id]);
+      await pool.query(`DELETE FROM ${pool.schema}onesub_google_jobs WHERE id = $1`, [id]);
     },
   };
 }
@@ -210,7 +248,7 @@ function subscriptionReader(
       // Equality lets singleton reads use the (user_id, updated_at DESC)
       // index. Sorting on time alone preserves order in every ID group.
       const filter = column + (ids.length === 1 ? ' = $1' : ' = ANY($1::text[])');
-      let sql = 'SELECT * FROM onesub_subscriptions WHERE ' + filter;
+      let sql = `SELECT * FROM ${pool.schema}onesub_subscriptions WHERE ` + filter;
       if (column === 'user_id') sql += ' ORDER BY updated_at DESC';
       const { rows } = await pool.query<DbRow>(sql, [ids.length === 1 ? ids[0] : ids]);
       const byId = new Map<string, DbRow[]>();
@@ -263,6 +301,76 @@ function subscriptionReader(
   });
 }
 
+type StatusWrite = {
+  id: string;
+  status: SubscriptionInfo['status'];
+  at: string;
+  resolve: (updated: boolean) => void;
+  reject: (error: unknown) => void;
+};
+
+/** One batch belongs to a single store and database login. */
+function statusWriter(pool: PostgresPool) {
+  let pending = new Map<string, StatusWrite>();
+  let inFlight = 0;
+  const table = pool.schema + 'onesub_subscriptions';
+  async function flush(batch: Map<string, StatusWrite>) {
+    if (pending === batch) pending = new Map();
+    const writes = [...batch.values()];
+    inFlight++;
+    try {
+      if (writes.length === 1) {
+        const write = writes[0]!;
+        const result = await pool.query(
+          "UPDATE " + table + " SET status = $2, state_as_of = $3, updated_at = NOW() " +
+          "WHERE original_transaction_id = $1 AND platform = 'google' " +
+          "AND (state_as_of IS NULL OR state_as_of <= $3)",
+          [write.id, write.status, write.at],
+        );
+        write.resolve(result.rowCount === 1);
+        return;
+      }
+      // Lock overlapping batches in the same order across processes. Only
+      // update notification-owned fields. Each caller still gets its own
+      // stale/absent result and can take the normal reconciliation path.
+      const { rows } = await pool.query<{ original_transaction_id: string }>(
+        `WITH locked AS (
+          SELECT s.original_transaction_id, v.status, v.at
+          FROM unnest($1::text[], $2::text[], $3::timestamptz[]) AS v(id, status, at)
+          JOIN ${table} s ON s.original_transaction_id = v.id
+          WHERE s.platform = 'google' AND (s.state_as_of IS NULL OR s.state_as_of <= v.at)
+          ORDER BY s.original_transaction_id FOR UPDATE OF s
+        )
+        UPDATE ${table} AS target SET status = locked.status, state_as_of = locked.at, updated_at = NOW()
+        FROM locked WHERE target.original_transaction_id = locked.original_transaction_id
+        RETURNING target.original_transaction_id`,
+        [writes.map(w => w.id), writes.map(w => w.status), writes.map(w => w.at)],
+      );
+      const updated = new Set(rows.map(row => row.original_transaction_id));
+      for (const w of writes) w.resolve(updated.has(w.id));
+    } catch (error) {
+      for (const w of writes) w.reject(error);
+    } finally {
+      inFlight--;
+    }
+  }
+  return (id: string, status: SubscriptionInfo['status'], at: string) =>
+    new Promise<boolean>((resolve, reject) => {
+      if (id.includes('\0') || status.includes('\0') || !Number.isFinite(Date.parse(at))) {
+        return reject(new Error('Invalid PostgreSQL status update'));
+      }
+      // UPDATE FROM must never have two source rows for the same target.
+      if (pending.has(id)) pending = new Map();
+      const batch = pending;
+      batch.set(id, { id, status, at, resolve, reject });
+      if (batch.size === 1) {
+        if (inFlight) setTimeout(() => void flush(batch), 1);
+        else setImmediate(() => void flush(batch));
+      }
+      if (batch.size >= 32) pending = new Map();
+    });
+}
+
 /**
  * PostgreSQL-backed subscription store.
  *
@@ -289,8 +397,8 @@ export class PostgresSubscriptionStore extends PostgresStore implements Subscrip
     const pool = this.pool;
     // DDL mirrored in packages/server/sql/schema.sql — kept in sync by
     // schema parity test. Edit both (or only the .sql file and regenerate).
-    await pool.query(SUBSCRIPTIONS_SCHEMA_SQL);
-    await pool.query(INIT_GOOGLE_JOBS);
+    if (pool.tenantId) { await pool.query('SELECT 1'); return; }
+    await pool.query(initSchemaSql(SUBSCRIPTIONS_SCHEMA_SQL));
     this.columnsMissingSince = undefined; // the DDL adds them
   }
 
@@ -316,12 +424,12 @@ export class PostgresSubscriptionStore extends PostgresStore implements Subscrip
     // While the 0.28 columns are known to be missing, write as 0.27 did, and
     // look again once a minute rather than failing a query on every save.
     if (this.columnsMissingSince !== undefined && Date.now() - this.columnsMissingSince < 60_000) {
-      await pool.query(...withJob(SAVE_SUBSCRIPTION_SQL_LEGACY + ' RETURNING 1', base, job));
+      await pool.query(...withJob(pool, SAVE_SUBSCRIPTION_SQL_LEGACY + ' RETURNING 1', base, job));
       return;
     }
     try {
-      await pool.query(...withJob(
-        SAVE_SUBSCRIPTION_SQL + ' RETURNING 1',
+      await pool.query(...withJob(pool,
+        saveSubscriptionSql(pool) + ' RETURNING 1',
         [...base, sub.stateAsOf ?? null, sub.gracePeriodExpiresAt ?? null],
         job,
       ));
@@ -330,12 +438,12 @@ export class PostgresSubscriptionStore extends PostgresStore implements Subscrip
       // 42703 undefined_column: the 0.28 columns are not there yet — a host
       // that runs initSchema() without awaiting it, or applies sql/schema.sql by
       // hand and has not yet. Write as 0.27 did rather than failing every save.
-      if ((err as { code?: unknown }).code !== '42703') throw err;
+      if (pool.tenantId || (err as { code?: unknown }).code !== '42703') throw err;
       if (this.columnsMissingSince === undefined) {
         log.error('[onesub/postgres] 0.28 columns missing — run initSchema(); saving as 0.27 until then');
       }
       this.columnsMissingSince = Date.now();
-      await pool.query(...withJob(SAVE_SUBSCRIPTION_SQL_LEGACY + ' RETURNING 1', base, job));
+      await pool.query(...withJob(pool, SAVE_SUBSCRIPTION_SQL_LEGACY + ' RETURNING 1', base, job));
     }
   }
 
@@ -350,7 +458,7 @@ export class PostgresSubscriptionStore extends PostgresStore implements Subscrip
     const pool = this.pool;
     const result = await pool.query<DbRow>(
       `SELECT *
-         FROM onesub_subscriptions
+         FROM ${pool.schema}onesub_subscriptions
         WHERE user_id = $1
         ORDER BY updated_at DESC
         LIMIT 1`,
@@ -370,18 +478,12 @@ export class PostgresSubscriptionStore extends PostgresStore implements Subscrip
   }
 
   readonly getStatusCandidates = subscriptionReader(this.pool, 'user_id', true);
+  private readonly writeStatus = statusWriter(this.pool);
 
   async tryUpdateGoogleStatus(txId: string, status: SubscriptionInfo['status'], at: string): Promise<boolean> {
     if (this.columnsMissingSince !== undefined) return false;
     try {
-      // Touch only notification-owned fields, never a concurrently refreshed owner or expiry.
-      const result = await this.pool.query(
-        "UPDATE onesub_subscriptions SET status = $2, state_as_of = $3, updated_at = NOW() " +
-        "WHERE original_transaction_id = $1 AND platform = 'google' " +
-        "AND (state_as_of IS NULL OR state_as_of <= $3)",
-        [txId, status, at],
-      );
-      return result.rowCount === 1;
+      return await this.writeStatus(txId, status, at);
     } catch (error) {
       if ((error as { code?: string }).code === '42703') return false;
       throw error;
@@ -401,7 +503,7 @@ export class PostgresSubscriptionStore extends PostgresStore implements Subscrip
 
   async listAll(): Promise<SubscriptionInfo[]> {
     const pool = this.pool;
-    const result = await pool.query<DbRow>(`SELECT * FROM onesub_subscriptions`);
+    const result = await pool.query<DbRow>(`SELECT * FROM ${pool.schema}onesub_subscriptions`);
     return result.rows.map(rowToSubscriptionInfo);
   }
 
@@ -436,11 +538,11 @@ export class PostgresSubscriptionStore extends PostgresStore implements Subscrip
     // so they share the index plan, and we save a round-trip.
     const [countResult, pageResult] = await Promise.all([
       pool.query<{ total: string }>(
-        `SELECT COUNT(*)::text AS total FROM onesub_subscriptions ${where}`,
+        `SELECT COUNT(*)::text AS total FROM ${pool.schema}onesub_subscriptions ${where}`,
         params,
       ),
       pool.query<DbRow>(
-        `SELECT * FROM onesub_subscriptions ${where}
+        `SELECT * FROM ${pool.schema}onesub_subscriptions ${where}
            ORDER BY updated_at DESC
            LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, limit, offset],
@@ -466,7 +568,7 @@ export class PostgresSubscriptionStore extends PostgresStore implements Subscrip
     const pool = this.pool;
     const result = await pool.query<{ product_id: string; platform: string; status: string; n: string }>(
       `SELECT product_id, platform, status, COUNT(*)::text AS n
-         FROM onesub_subscriptions
+         FROM ${pool.schema}onesub_subscriptions
         WHERE status = ANY($1::text[])
           AND GREATEST(expires_at, COALESCE(grace_period_expires_at, expires_at)) > $2
         GROUP BY product_id, platform, status`,
@@ -531,8 +633,8 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
     const pool = this.pool;
     // DDL mirrored in packages/server/sql/schema.sql — kept in sync by
     // schema parity test.
-    await pool.query(PURCHASES_SCHEMA_SQL);
-    await pool.query(INIT_GOOGLE_JOBS);
+    if (pool.tenantId) { await pool.query('SELECT 1'); return; }
+    await pool.query(initSchemaSql(PURCHASES_SCHEMA_SQL));
   }
 
   async savePurchase(purchase: PurchaseInfo, options?: PurchaseWrite): Promise<void> {
@@ -550,11 +652,11 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
     // one INSERT wins, and the loser gets zero rows back instead of a raw
     // PK-violation error (which used to surface as a 500).
     // ON CONFLICT names only the PK, so the non-consumable index still raises.
-    const inserted = await pool.query(...withJob(
-      `INSERT INTO onesub_purchases
+    const inserted = await pool.query(...withJob(pool,
+      `INSERT INTO ${pool.schema}onesub_purchases
          (transaction_id, user_id, product_id, platform, type, quantity, purchased_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (transaction_id) DO NOTHING
+       ON CONFLICT (${pool.tenantId ? 'app_id, ' : ''}transaction_id) DO NOTHING
        RETURNING transaction_id`,
       [
         purchase.transactionId,
@@ -573,7 +675,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
 
     // Row already existed — enforce ownership.
     const existing = await pool.query<{ user_id: string }>(
-      `SELECT user_id FROM onesub_purchases WHERE transaction_id = $1`,
+      `SELECT user_id FROM ${pool.schema}onesub_purchases WHERE transaction_id = $1`,
       [purchase.transactionId],
     );
     const owner = existing.rows[0]?.user_id;
@@ -589,7 +691,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
     const pool = this.pool;
     const result = await pool.query<PurchaseDbRow>(
       `SELECT *
-         FROM onesub_purchases
+         FROM ${pool.schema}onesub_purchases
         WHERE user_id = $1
         ORDER BY purchased_at DESC`,
       [userId]
@@ -610,7 +712,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
     const pool = this.pool;
     const result = await pool.query<PurchaseDbRow>(
       `SELECT *
-         FROM onesub_purchases
+         FROM ${pool.schema}onesub_purchases
         WHERE user_id = $1 AND product_id = $2
         ORDER BY purchased_at DESC`,
       [userId, productId]
@@ -622,7 +724,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
     const pool = this.pool;
     const result = await pool.query<PurchaseDbRow>(
       `SELECT *
-         FROM onesub_purchases
+         FROM ${pool.schema}onesub_purchases
         WHERE transaction_id = $1`,
       [txId]
     );
@@ -633,7 +735,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
     const pool = this.pool;
     const result = await pool.query<{ exists: boolean }>(
       `SELECT EXISTS(
-         SELECT 1 FROM onesub_purchases
+         SELECT 1 FROM ${pool.schema}onesub_purchases
           WHERE user_id = $1 AND product_id = $2
        ) AS exists`,
       [userId, productId]
@@ -644,7 +746,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
   async reassignPurchase(transactionId: string, newUserId: string): Promise<boolean> {
     const pool = this.pool;
     const result = await pool.query(
-      `UPDATE onesub_purchases SET user_id = $2 WHERE transaction_id = $1`,
+      `UPDATE ${pool.schema}onesub_purchases SET user_id = $2 WHERE transaction_id = $1`,
       [transactionId, newUserId],
     ).catch((err: unknown) => {
       throw asNonConsumableConflict(err);
@@ -655,7 +757,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
   async deletePurchases(userId: string, productId: string): Promise<number> {
     const pool = this.pool;
     const result = await pool.query(
-      `DELETE FROM onesub_purchases WHERE user_id = $1 AND product_id = $2`,
+      `DELETE FROM ${pool.schema}onesub_purchases WHERE user_id = $1 AND product_id = $2`,
       [userId, productId]
     );
     return result.rowCount ?? 0;
@@ -664,7 +766,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
   async deletePurchaseByTransactionId(transactionId: string): Promise<boolean> {
     const pool = this.pool;
     const result = await pool.query(
-      `DELETE FROM onesub_purchases WHERE transaction_id = $1`,
+      `DELETE FROM ${pool.schema}onesub_purchases WHERE transaction_id = $1`,
       [transactionId]
     );
     return (result.rowCount ?? 0) > 0;
@@ -672,7 +774,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
 
   async listAll(): Promise<PurchaseInfo[]> {
     const pool = this.pool;
-    const result = await pool.query<PurchaseDbRow>(`SELECT * FROM onesub_purchases`);
+    const result = await pool.query<PurchaseDbRow>(`SELECT * FROM ${pool.schema}onesub_purchases`);
     return result.rows.map(rowToPurchaseInfo);
   }
 
@@ -681,7 +783,7 @@ export class PostgresPurchaseStore extends PostgresStore implements PurchaseStor
     const pool = this.pool;
     const result = await pool.query<{ product_id: string; platform: string; n: string }>(
       `SELECT product_id, platform, COUNT(*)::text AS n
-         FROM onesub_purchases
+         FROM ${pool.schema}onesub_purchases
         WHERE type = $1
         GROUP BY product_id, platform`,
       [PURCHASE_TYPE.NON_CONSUMABLE],
@@ -752,7 +854,7 @@ async function aggregateViaSql(
   const result = await pool.query<{ product_id: string; platform: string; day?: string; n: string }>(
     `SELECT product_id, platform,${bucketing ? ` ${dayExpr} AS day,` : ''}
             COUNT(*)::text AS n
-       FROM ${table}
+       FROM ${pool.schema}${table}
       WHERE ${anchorColumn} >= $1 AND ${anchorColumn} <= $2 ${filterClause}
       GROUP BY product_id, platform${bucketing ? ', day' : ''}`,
     params,

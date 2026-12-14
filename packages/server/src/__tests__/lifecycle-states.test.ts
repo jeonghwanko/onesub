@@ -339,8 +339,8 @@ describe('Apple webhook — CONSUMPTION_REQUEST', () => {
     const resp = await server.request('POST', '/onesub/webhook/apple', { signedPayload });
     expect(resp.status).toBe(200);
 
-    // Provider runs in fire-and-forget — give the microtask queue a tick.
-    await new Promise((r) => setTimeout(r, 50));
+    // Wait for the async provider before the next test replaces the fetch mock.
+    await vi.waitFor(() => expect(fetchCalls.some(c => c.method === 'PUT')).toBe(true));
 
     expect(provider).toHaveBeenCalledWith({
       transactionId: 'tx_consume_refund',
@@ -407,7 +407,7 @@ describe('Apple webhook — CONSUMPTION_REQUEST', () => {
     });
 
     await server.request('POST', '/onesub/webhook/apple', { signedPayload });
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.waitFor(() => expect(fetchCalls.some(c => c.method === 'PUT')).toBe(true));
 
     const putCall = fetchCalls.find((c) => c.method === 'PUT');
     expect(putCall?.url).toContain('api.storekit-sandbox.itunes.apple.com');

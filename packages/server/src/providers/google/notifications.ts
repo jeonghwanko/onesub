@@ -11,12 +11,38 @@ import {
   type GoogleOneTimeProductNotification,
 } from './types.js';
 
+function parseNotification(payload: GoogleNotificationPayload): GoogleDeveloperNotification | null {
+  try {
+    const json = Buffer.from(payload.message.data, 'base64').toString('utf-8');
+    return JSON.parse(json) as GoogleDeveloperNotification | null;
+  } catch {
+    return null;
+  }
+}
+
+/** Decode once per delivery, preserving refund precedence. */
+export function decodeGoogleEvent(payload: GoogleNotificationPayload) {
+  const data = parseNotification(payload);
+  if (!data) return null;
+  const voided = readVoided(data);
+  if (voided) return { kind: 'voided' as const, voided };
+  const oneTimeProduct = readProduct(data);
+  if (oneTimeProduct) return { kind: 'oneTimeProduct' as const, oneTimeProduct };
+  const notification = readSubscription(data);
+  return notification ? { kind: 'subscription' as const, notification } : null;
+}
+
 /**
  * Decode a Google RTDN Pub/Sub notification.
  * Returns the extracted subscription notification data, or null for test pings
  * and notification kinds handled by other decoders (e.g. voided purchases).
  */
-export function decodeGoogleNotification(payload: GoogleNotificationPayload): {
+export function decodeGoogleNotification(payload: GoogleNotificationPayload) {
+  const data = parseNotification(payload);
+  return data ? readSubscription(data) : null;
+}
+
+function readSubscription(notification: GoogleDeveloperNotification): {
   notificationType: GoogleNotificationType;
   purchaseToken: string;
   subscriptionId: string;
@@ -24,15 +50,6 @@ export function decodeGoogleNotification(payload: GoogleNotificationPayload): {
   /** The RTDN's eventTimeMillis as ISO — its snapshot time (see lifecycle.ts). */
   stateAsOf?: string;
 } | null {
-  let notification: GoogleDeveloperNotification;
-
-  try {
-    const json = Buffer.from(payload.message.data, 'base64').toString('utf-8');
-    notification = JSON.parse(json) as GoogleDeveloperNotification;
-  } catch {
-    return null;
-  }
-
   if (!notification.subscriptionNotification) {
     // test notification, voided purchase, or unsupported type
     return null;
@@ -74,18 +91,14 @@ export interface GoogleVoidedNotification {
  * Decode a Google RTDN voidedPurchaseNotification, if the payload is one.
  * Returns null when the payload is a different notification kind.
  */
-export function decodeGoogleVoidedNotification(
-  payload: GoogleNotificationPayload,
+export function decodeGoogleVoidedNotification(payload: GoogleNotificationPayload) {
+  const data = parseNotification(payload);
+  return data ? readVoided(data) : null;
+}
+
+function readVoided(
+  notification: GoogleDeveloperNotification,
 ): GoogleVoidedNotification | null {
-  let notification: GoogleDeveloperNotification;
-
-  try {
-    const json = Buffer.from(payload.message.data, 'base64').toString('utf-8');
-    notification = JSON.parse(json) as GoogleDeveloperNotification;
-  } catch {
-    return null;
-  }
-
   if (!notification.voidedPurchaseNotification) return null;
 
   const { purchaseToken, orderId, productType, refundType } = notification.voidedPurchaseNotification;
@@ -111,16 +124,14 @@ export function decodeGoogleVoidedNotification(
  * POST /onesub/purchase/validate, which is the authoritative record-creation
  * path. The webhook handler therefore acknowledges without creating a record.
  */
-export function decodeGoogleOneTimeProductNotification(
-  payload: GoogleNotificationPayload,
+export function decodeGoogleOneTimeProductNotification(payload: GoogleNotificationPayload) {
+  const data = parseNotification(payload);
+  return data ? readProduct(data) : null;
+}
+
+function readProduct(
+  notification: GoogleDeveloperNotification,
 ): GoogleOneTimeProductNotification | null {
-  let notification: GoogleDeveloperNotification;
-  try {
-    const json = Buffer.from(payload.message.data, 'base64').toString('utf-8');
-    notification = JSON.parse(json) as GoogleDeveloperNotification;
-  } catch {
-    return null;
-  }
   if (!notification.oneTimeProductNotification) return null;
   const { notificationType, purchaseToken, sku } = notification.oneTimeProductNotification;
   if (notificationType !== 1 && notificationType !== 2) {

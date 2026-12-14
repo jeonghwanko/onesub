@@ -18,6 +18,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import type { PurchaseInfo, SubscriptionInfo } from '@onesub/shared';
 import { ONESUB_ERROR_CODE, SUBSCRIPTION_STATUS } from '@onesub/shared';
 import type { PurchaseStore, SubscriptionStore } from '../store.js';
@@ -29,6 +30,35 @@ export interface StoreFactory {
   /** Empty stores for one test. */
   reset(): Promise<{ subs: SubscriptionStore; purchases: PurchaseStore }>;
   teardown(): Promise<void>;
+}
+
+/** Run only against dedicated tenants with no other approval workers. */
+export async function checkTenantIsolation(
+  pairs: Array<{ subs: SubscriptionStore; purchases: PurchaseStore }>,
+) {
+  const a = pairs[0]!, b = pairs[1]!;
+  const id = randomUUID();
+  const row = purchase({ transactionId: id, userId: id, type: 'non_consumable' });
+  await Promise.all(pairs.map(async ({ subs, purchases }, i) => {
+    await subs.save(sub({ originalTransactionId: id, userId: id, willRenew: !i }));
+    await purchases.savePurchase(row, { job: {
+      packageName: 'org.example.app' + i, operation: 'product', productId: row.productId,
+      receipt: id, created: Date.now(),
+    } });
+  }));
+  expect((await a.subs.getByTransactionId(id))?.willRenew).toBe(true);
+  expect((await b.subs.getByTransactionId(id))?.willRenew).toBe(false);
+  await a.purchases.reassignPurchase(id, 'new-' + id);
+  expect(await b.purchases.hasPurchased(id, row.productId)).toBe(true);
+  expect(await a.purchases.deletePurchaseByTransactionId(id)).toBe(true);
+  expect((await b.purchases.getPurchaseByTransactionId(id))?.userId).toBe(id);
+  for (const [i, { purchases }] of pairs.entries()) {
+    const box = purchases.googleOutbox!;
+    const job = await box.lease();
+    expect(job?.payload.packageName).toBe('org.example.app' + i);
+    await box.complete(job!.id);
+    expect(await box.lease()).toBeUndefined();
+  }
 }
 
 /**

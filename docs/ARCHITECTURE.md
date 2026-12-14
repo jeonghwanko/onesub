@@ -106,6 +106,11 @@ subscriptionsv2, Google OAuth, Google ack/consume) go through `http.ts/fetchWith
 
 ### Multi-app Resolution
 
+[Isolated middleware](TENANCY.md) builds a separate router, stores, locks
+and queue per tenant. The path selects one router. Server keys or provider
+verification authorize access. Async context scopes provider token caches
+and sandbox overrides. The legacy credential registry below shares data.
+
 `OneSubServerConfig.apps` lets one process serve multiple Apple bundle IDs and Google package names.
 The legacy top-level `apple` and `google` configuration remains the single-app/default path.
 

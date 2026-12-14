@@ -9,9 +9,11 @@ export function observePostgres() {
   const connect = pg.Pool.prototype.connect;
   const query = pg.Client.prototype.query;
   pg.Pool.prototype.connect = function (callback) {
-    if (typeof callback !== 'function') return connect.call(this, callback);
     const bucket = samples?.wait;
     const start = performance.now();
+    if (typeof callback !== 'function') {
+      return connect.call(this).finally(() => bucket?.push(performance.now() - start));
+    }
     return connect.call(this, (err, client, release) => {
       const ms = performance.now() - start;
       bucket?.push(ms);
@@ -20,9 +22,13 @@ export function observePostgres() {
     });
   };
   pg.Client.prototype.query = function (sql, values, callback) {
-    if (!samples || typeof callback !== 'function') return query.apply(this, arguments);
+    if (!samples) return query.apply(this, arguments);
     const bucket = samples.sql;
     const start = performance.now();
+    if (typeof callback !== 'function') {
+      const result = query.apply(this, arguments);
+      return result?.finally ? result.finally(() => bucket.push(performance.now() - start)) : result;
+    }
     return query.call(this, sql, values, (err, result) => {
       bucket.push(performance.now() - start);
       callback(err, result);

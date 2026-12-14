@@ -13,7 +13,7 @@ import { ROUTES, ONESUB_ERROR_CODE } from '@onesub/shared';
 import type { MetricsRangeQuery, PurchaseStore, SubscriptionStore } from '../store.js';
 import { log } from '../logger.js';
 import { sendError } from '../errors.js';
-import { secretsEqual } from './secret-compare.js';
+import { adminMatches } from './secret-compare.js';
 import {
   aggregateActiveSubscriptions,
   aggregateNonConsumablePurchases,
@@ -79,7 +79,7 @@ export function createMetricsRouter(
   // even when this router is mounted on the parent root).
   router.use('/onesub/metrics', (req, res, next) => {
     const provided = req.headers[ADMIN_SECRET_HEADER];
-    if (typeof provided !== 'string' || !secretsEqual(provided, adminSecret)) {
+    if (typeof provided !== 'string' || !adminMatches(provided, adminSecret)) {
       sendError(res, 401, ONESUB_ERROR_CODE.INVALID_ADMIN_SECRET, 'INVALID_ADMIN_SECRET');
       return;
     }

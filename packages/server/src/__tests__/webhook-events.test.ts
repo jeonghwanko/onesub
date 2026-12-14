@@ -3,6 +3,20 @@ import { CacheWebhookEventStore, InMemoryWebhookEventStore } from '../webhook-ev
 import { InMemoryCacheAdapter } from '../cache.js';
 
 describe('InMemoryWebhookEventStore', () => {
+  it('expires IDs beyond the sweep budget without deleting their fresh replacements', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new InMemoryWebhookEventStore(1);
+      for (let i = 0; i < 512; i++) await store.markIfNew('google', String(i));
+      vi.advanceTimersByTime(1001);
+      expect(await store.markIfNew('google', '511')).toBe(true);
+      for (let i = 0; i < 10; i++) await store.markIfNew('google', 'next' + i);
+      expect(await store.markIfNew('google', '511')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('returns true the first time, false on retry', async () => {
     const store = new InMemoryWebhookEventStore();
     expect(await store.markIfNew('apple', 'uuid-1')).toBe(true);

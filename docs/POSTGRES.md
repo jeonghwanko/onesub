@@ -5,10 +5,48 @@ This guide covers production operation of the Postgres-backed stores
 
 ## Schema
 
+### Concurrent Google status updates
+
+For simple timestamped notifications that do not require a live Play
+lookup, the PostgreSQL store groups up to 32 distinct tokens per statement.
+Overlapping writes can wait 1 ms for the group. A repeated token starts
+a separate group. Each group belongs to a single store and login. Rows
+are locked in transaction ID order and updated only for Google and a
+current snapshot. Missing, stale and non-Google rows return to the usual
+reconciliation path. A failed statement rejects the whole group for retry.
+Refunds and revocations do not use this optimization.
+
+### Setup
+
+For [isolated apps](TENANCY.md), first apply the base schema in `public`,
+then run [tenants.sql](../packages/server/sql/tenants.sql) as the migration
+owner. This creates independent tables in `onesub_mt` with composite keys
+and forced row security. Provision a dedicated login per tenant, for example
+with these commands and a password set separately through your secret manager.
+
+```sql
+CREATE ROLE onesub_app_alpha LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+GRANT USAGE ON SCHEMA onesub_mt TO onesub_app_alpha;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA onesub_mt TO onesub_app_alpha;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA onesub_mt TO onesub_app_alpha;
+```
+
+Tenant IDs match `^[a-z][a-z0-9_]{0,47}$`. Keep these roles separate from
+table owners, privileged roles and legacy data grants. Check inherited and
+PUBLIC permissions, including hosted database defaults. Use direct or
+session-pool connections with named prepared statements and stable logins.
+Each tenant pool verifies its login and active RLS on every new connection.
+Size the total across tenants and replicas within your connection budget.
+The role suffix supplies `app_id` for inserts and policies constrain reads
+and writes. Apply future column migrations to both schemas explicitly.
+
 `initSchema()` creates the tables and indexes from
 [packages/server/sql/schema.sql](../packages/server/sql/schema.sql). DDL is
 idempotent (every `CREATE` uses `IF NOT EXISTS`), so it's safe to call on
-every boot.
+every boot. Each store takes the same transaction-scoped advisory lock
+before creating its tables, applying additive migrations and creating the
+Google outbox. This serializes concurrent replica startup. Await both
+stores before serving requests. Coordinate manual SQL runs separately.
 
 For environments where DBAs gate DDL, run the SQL file manually instead:
 

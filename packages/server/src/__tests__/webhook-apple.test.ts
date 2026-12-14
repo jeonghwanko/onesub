@@ -142,6 +142,15 @@ describe('Apple webhook — deduplication', () => {
     server = buildServer(baseConfig, store, webhookEventStore);
   });
 
+  it('does not reserve an event ID for a rejected bundle', async () => {
+    const event = { notificationType: 'EXPIRED', notificationUUID: 'retry', originalTransactionId: 'orig' };
+    await store.save(sampleSub({ originalTransactionId: 'orig' }));
+    const wrong = applePayload({ ...event, bundleId: 'com.example.other' });
+    expect((await server.request(wrong)).status).toBe(400);
+    expect((await server.request(applePayload(event))).status).toBe(200);
+    expect((await store.getByTransactionId('orig'))?.status).toBe(SUBSCRIPTION_STATUS.EXPIRED);
+  });
+
   it('processes the first delivery and returns received=true', async () => {
     await store.save(sampleSub({ originalTransactionId: 'orig_dedup' }));
 

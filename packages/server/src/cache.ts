@@ -1,3 +1,4 @@
+import { tenantContext } from './tenant-context.js';
 /**
  * Pluggable cache adapter.
  *
@@ -87,7 +88,7 @@ export class InMemoryCacheAdapter implements CacheAdapter {
 let defaultAdapter: CacheAdapter = new InMemoryCacheAdapter();
 
 export function getDefaultCache(): CacheAdapter {
-  return defaultAdapter;
+  return tenantContext.getStore()?.cache ?? defaultAdapter;
 }
 
 export function setDefaultCache(adapter: CacheAdapter): void {

@@ -84,6 +84,11 @@ explicit app IDs fail closed and are never validated with another app's credenti
 
 ## Endpoints
 
+For independent apps use [createTenantMiddleware](../../docs/TENANCY.md).
+It mounts these routes under an additional tenant ID and requires
+server-only keys generated with `generateTenantKey()`. The existing
+`apps[]` registry shares data and admin scope.
+
 | Route | Purpose |
 |------|---------|
 | `POST /onesub/validate` | Verify Apple/Google subscription receipt |
