@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import express, { Router } from 'express';
 import type { Redis } from 'ioredis';
-import { ONESUB_ERROR_CODE, ROUTES, type OneSubAppConfig, type OneSubServerConfig } from '@onesub/shared';
+import { ONESUB_ERROR_CODE, ROUTES, type OneSubAppConfig, type OneSubServerConfig, type TenantReversalConfig } from '@onesub/shared';
 import { createOneSubMiddleware, type OneSubMiddlewareConfig } from './index.js';
 import { InMemoryCacheAdapter } from './cache.js';
 import { InMemoryWebhookEventStore } from './webhook-events.js';
@@ -14,7 +14,7 @@ import { sendError, oneSubErrorHandler } from './errors.js';
 import { tenantContext, type TenantContext } from './tenant-context.js';
 import { peekAppleBundleId } from './apps.js';
 
-export interface TenantApp extends OneSubAppConfig {
+export interface TenantApp extends OneSubAppConfig, TenantReversalConfig {
   apiKey: string;
   adminSecret: string;
   entitlements?: OneSubServerConfig['entitlements'];
@@ -99,7 +99,8 @@ export async function createTenantMiddleware(options: TenantOptions) {
         id, cache: new InMemoryCacheAdapter(), overrides: new Map(),
         globalAdminSecret: options.globalAdminSecret,
       };
-      const config: OneSubMiddlewareConfig = {
+      const config: OneSubMiddlewareConfig & TenantReversalConfig = {
+        onPurchaseReversal: app.onPurchaseReversal,
         defaultAppId: id, apple, google, adminSecret: app.adminSecret,
         refundPolicy: app.refundPolicy, entitlements: app.entitlements, logger: options.logger,
         webhookEventStore: options.redis

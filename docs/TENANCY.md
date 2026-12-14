@@ -51,6 +51,16 @@ unprotected copy of the routes. Use a shared, operator-controlled logger.
 
 ## Trust boundaries
 
+An optional per-tenant `onPurchaseReversal({ platform, transactionId })`
+callback runs before deleting a one-time purchase on Apple refund/revoke or
+Google full void. It also runs for an unknown order so an early refund can
+block a delayed grant. Use a tenant-specific authenticated destination, a
+bounded timeout and a durable idempotency key per platform and transaction.
+Throw on delivery failure to retry the webhook or queued job. Reconcile
+partial Google refunds separately. With this hook enabled, a partial refund
+logs a warning and retains the order for reconciliation. Subscription policy
+and tenants without the hook are unchanged.
+
 - The backend selects a fixed tenant from trusted configuration. It calls
   `/apps/alpha/onesub/status?userId=...` with `X-OneSub-Api-Key`. The app
   secret authenticates the backend, which must bind user IDs to authenticated

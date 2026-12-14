@@ -134,6 +134,32 @@ describe('Apple webhook — IAP REFUND', () => {
     expect(await purchaseStore.getPurchaseByTransactionId('txn_consumable_a')).toBeNull();
   });
 
+  it('keeps the Apple purchase until its exact transaction reversal succeeds', async () => {
+    const calls: string[] = [];
+    const config = {
+      ...appleConfig(),
+      async onPurchaseReversal(event: { platform: string; transactionId: string }) {
+        calls.push(event.platform + ':' + event.transactionId);
+        if (calls.length === 1) throw Error('unavailable');
+      },
+    };
+    const endpoint = buildServer(config, store, purchaseStore);
+    await purchaseStore.savePurchase(samplePurchase({ transactionId: 'order' }));
+    const signedPayload = makeJws({
+      notificationType: 'REFUND',
+      data: { signedRenewalInfo: makeJws({}), signedTransactionInfo: makeJws({
+        bundleId: 'com.example.app', type: 'Consumable', productId: 'credits_100',
+        transactionId: 'order', originalTransactionId: 'original', purchaseDate: Date.now(),
+      }) },
+    });
+    const deliver = () => endpoint.request('/onesub/webhook/apple', { signedPayload });
+    expect((await deliver()).status).toBe(500);
+    expect(await purchaseStore.getPurchaseByTransactionId('order')).not.toBeNull();
+    expect((await deliver()).status).toBe(200);
+    expect(await purchaseStore.getPurchaseByTransactionId('order')).toBeNull();
+    expect(calls).toEqual(['apple:order', 'apple:order']);
+  });
+
   it('removes the non-consumable purchase row on REVOKE', async () => {
     await purchaseStore.savePurchase(samplePurchase({
       transactionId: 'txn_nc_a',

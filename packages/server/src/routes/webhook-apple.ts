@@ -74,7 +74,7 @@ export interface AppleWebhookWork {
  */
 export async function processAppleNotification(
   work: AppleWebhookWork,
-  config: OneSubServerConfig,
+  config: OneSubServerConfig & import('@onesub/shared').TenantReversalConfig,
   store: SubscriptionStore,
   purchaseStore: PurchaseStore,
 ): Promise<void> {
@@ -98,7 +98,10 @@ export async function processAppleNotification(
   // than whichever app happens to be the default.
   const appleConfigForApp = getAppRegistry(config).configFor({ bundleId }).apple;
 
-  if (tenantContext.getStore() && (!bundleId || !appleConfigForApp)) throw new Error('Apple webhook bundle mismatch');
+  // A queued delivery can run outside the originating HTTP async context.
+  if ((tenantContext.getStore() || config.onPurchaseReversal) && (!bundleId || !appleConfigForApp)) {
+    throw new Error('Apple webhook bundle mismatch');
+  }
   const mapped = mapAppleNotificationStatus(notificationType, subtype);
   const finalStatus: SubscriptionInfo['status'] = mapped ?? status;
   // In a billing grace period the paid period has ended, yet Apple says to keep
@@ -147,6 +150,10 @@ export async function processAppleNotification(
 
   if (isOneTimePurchase && isRefundOrRevoke) {
     const lookupId = transactionId ?? originalTransactionId;
+    if (config.onPurchaseReversal && (typeof lookupId !== 'string' || !lookupId.trim())) {
+      throw new Error('Missing Apple reversal transaction ID');
+    }
+    await config.onPurchaseReversal?.({ platform: 'apple', transactionId: lookupId });
     const removed = await purchaseStore.deletePurchaseByTransactionId(lookupId);
     if (!removed) {
       log.warn('[onesub/webhook/apple] IAP refund for unknown transaction', { transactionId: lookupId });

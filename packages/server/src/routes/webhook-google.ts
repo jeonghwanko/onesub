@@ -265,7 +265,7 @@ function googleForPackage(config: OneSubServerConfig, packageName: string): OneS
  */
 export async function processGoogleNotification(
   work: GoogleWebhookWork,
-  config: OneSubServerConfig,
+  config: OneSubServerConfig & import('@onesub/shared').TenantReversalConfig,
   store: SubscriptionStore,
   purchaseStore: PurchaseStore,
 ): Promise<void> {
@@ -295,6 +295,15 @@ export async function processGoogleNotification(
         });
       }
     } else {
+      // A quantity-based refund cannot be resolved from this notification alone.
+      // Keep the order for reconciliation when using the full-reversal hook.
+      if (config.onPurchaseReversal && voided.refundType === 2) {
+        log.warn('[onesub/webhook/google] partial refund requires reconciliation', { orderId: voided.orderId });
+        return;
+      }
+      if (voided.refundType === 1) {
+        await config.onPurchaseReversal?.({ platform: 'google', transactionId: voided.orderId });
+      }
       const removed = await purchaseStore.deletePurchaseByTransactionId(voided.orderId);
       if (!removed) {
         log.warn('[onesub/webhook/google] voided IAP for unknown orderId', { orderId: voided.orderId });

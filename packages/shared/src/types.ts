@@ -252,6 +252,12 @@ export interface OneSubAppConfig {
   google?: OneSubGoogleConfig;
 }
 
+/** Only available to isolated tenants, never shared across the legacy apps registry. */
+export interface TenantReversalConfig {
+  /** Idempotently record a verified full one-time reversal before deletion. */
+  onPurchaseReversal?: (event: { platform: 'apple' | 'google'; transactionId: string }) => Promise<void>;
+}
+
 /** Server config */
 export interface OneSubServerConfig {
   apple?: {

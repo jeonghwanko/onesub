@@ -19,6 +19,40 @@ function app(id: string, storage: TenantApp['storage'] = { kind: 'memory' }): Te
 }
 
 describe('isolated middleware', () => {
+  it('retries full IAP reversals only for the addressed tenant before deleting the order', async () => {
+    const a = app('alpha'), b = app('beta');
+    const calls: string[] = [];
+    a.onPurchaseReversal = async event => {
+      calls.push(event.platform + ':' + event.transactionId);
+      if (calls.length === 1) throw Error('offline');
+    };
+    const service = await createTenantMiddleware({ apps: [a, b] });
+    const api = request(express().use(service.router));
+    try {
+      const order = await api.post('/alpha' + ROUTES.VALIDATE_PURCHASE).set('x-onesub-api-key', a.apiKey)
+        .send({ platform: 'google', receipt: 'token', productId: 'pack', userId: 'alice',
+          type: PURCHASE_TYPE.CONSUMABLE }).expect(200);
+      const orderId = order.body.purchase.transactionId;
+      const status = async () => (await api.get('/alpha' + ROUTES.PURCHASE_STATUS + '?userId=alice')
+        .set('x-onesub-api-key', a.apiKey).expect(200)).body.purchases;
+      const push = (id: string, refundType = 1) => api.post('/' + id + ROUTES.WEBHOOK_GOOGLE)
+        .send({ message: { messageId: 'refund-' + refundType, data: Buffer.from(JSON.stringify({
+          packageName: 'org.example.' + id, eventTimeMillis: String(Date.now()),
+          voidedPurchaseNotification: { purchaseToken: 'token', orderId, productType: 2, refundType },
+        })).toString('base64') } });
+      await push('beta').expect(200);
+      await push('alpha', 2).expect(200);
+      expect(await status()).toHaveLength(1);
+      expect(calls).toEqual([]);
+      await push('alpha').expect(500);
+      expect(await status()).toHaveLength(1);
+      await push('alpha').expect(200);
+      await push('alpha').expect(200);
+      expect(await status()).toEqual([]);
+      expect(calls).toEqual(['google:' + orderId, 'google:' + orderId]);
+    } finally { await service.close(); }
+  });
+
   it('rejects shared secrets, ambiguous aliases, invalid scopes and incomplete push auth', async () => {
     const a = app('alpha');
     for (const other of [
