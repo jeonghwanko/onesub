@@ -4,6 +4,7 @@
  */
 export type { GoogleOneTimeProductNotification } from './google/types.js';
 export {
+  performGoogleAction,
   acknowledgeGoogleSubscription,
   acknowledgeGoogleProduct,
   consumeGoogleProductReceipt,

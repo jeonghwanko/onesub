@@ -256,3 +256,64 @@ describe('already-consumed Google consumable', () => {
     expect(res.status).toBe(422);
   });
 });
+
+describe('independent middleware instances', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('checks the app before trusting a stored non-consumable', async () => {
+    const store = new InMemoryPurchaseStore();
+    await store.savePurchase({ ...recordedPurchase('alice'), type: 'non_consumable' });
+    const app = express();
+    app.use(createOneSubMiddleware({
+      database: { url: '' }, google: googleConfig(), purchaseStore: store,
+      apps: [{ id: 'second', google: { ...googleConfig(), packageName: 'app.second' } }],
+    }));
+    const res = await request(app).post('/onesub/purchase/validate').send({
+      platform: 'google', productId: PRODUCT_ID, userId: 'alice', receipt: 'retry',
+      type: 'non_consumable', appId: 'unknown',
+    });
+    expect(res.status).toBe(500);
+    expect(res.body.errorCode).toBe('GOOGLE_CONFIG_MISSING');
+    expect(res.body.purchase).toBeNull();
+  });
+
+  it('cannot transfer a consumable by retrying it as a permanent product', async () => {
+    mockConsumedToken({ consumptionState: 0 });
+    const store = new InMemoryPurchaseStore();
+    await store.savePurchase(recordedPurchase('alice'));
+    const res = await request(buildApp(store)).post('/onesub/purchase/validate').send({
+      platform: 'google', productId: PRODUCT_ID, userId: 'bob', receipt: 'retry', type: 'non_consumable',
+    });
+    expect(res.status).toBe(422);
+    expect((await store.getPurchaseByTransactionId(ORDER_ID))?.userId).toBe('alice');
+  });
+
+  it('does not grant a non-consumable removed while ownership was changing', async () => {
+    mockConsumedToken({ consumptionState: 0 });
+    const store = new InMemoryPurchaseStore();
+    await store.savePurchase({ ...recordedPurchase('alice'), type: 'non_consumable' });
+    vi.spyOn(store, 'reassignPurchase').mockImplementation(async id => {
+      await store.deletePurchaseByTransactionId(id);
+      return false;
+    });
+    const res = await request(buildApp(store)).post('/onesub/purchase/validate').send({
+      platform: 'google', productId: PRODUCT_ID, userId: 'bob', receipt: 'retry', type: 'non_consumable',
+    });
+    expect(res.status).toBe(500);
+    expect(res.body.purchase).toBeNull();
+    expect(await store.listAll()).toEqual([]);
+  });
+
+  it('grants and consumes exactly once when both see no previous row', async () => {
+    mockConsumedToken({ consumptionState: 0 });
+    sideEffectCalls = [];
+    const store = new InMemoryPurchaseStore();
+    // Simulate stale reads on the two nodes. The write result must decide.
+    vi.spyOn(store, 'getPurchaseByTransactionId').mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    const responses = await Promise.all([validate(buildApp(store), 'alice'), validate(buildApp(store), 'alice')]);
+    expect(responses.map((r) => r.body.action).sort()).toEqual(['new', 'restored']);
+    expect(responses[0]!.body.purchase).toEqual(responses[1]!.body.purchase);
+    await settle();
+    expect(sideEffectCalls).toEqual(['consume']);
+  });
+});

@@ -1,3 +1,5 @@
+import type { GoogleJob, GoogleOutbox } from '../services/acknowledgement.js';
+import type { PurchaseWrite } from '../store.js';
 import type { SubscriptionInfo, PurchaseInfo } from '@onesub/shared';
 import type {
   SubscriptionStore,
@@ -63,6 +65,27 @@ type IORedis = import('ioredis').Redis;
  *   onesub:webhook:event:<provider>:<id>       → "1" with TTL (RedisWebhookEventStore)
  */
 
+const JOBS = 'onesub:google:jobs';
+
+function redisOutbox(redis: IORedis): GoogleOutbox {
+  return {
+    async lease() {
+      const now = Date.now();
+      const id = await redis.eval(`
+        local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, 1)
+        if #due == 0 then return nil end
+        redis.call('ZADD', KEYS[1], ARGV[2], due[1])
+        return due[1]
+      `, 1, JOBS, now, now + 120_000);
+      if (typeof id === 'string') return { id, payload: JSON.parse(id) as GoogleJob };
+      return undefined;
+    },
+    async complete(id) {
+      await redis.zrem(JOBS, id);
+    },
+  };
+}
+
 const SUB_TX_PREFIX = 'onesub:sub:tx:';
 const SUB_OWNER_PREFIX = 'onesub:sub:owner:';
 const SUB_USER_PREFIX = 'onesub:sub:user:';
@@ -89,7 +112,15 @@ if asof ~= '' then
   if cur and cur > asof then return 0 end
 end
 local prev = redis.call('GET', KEYS[3])
-if not prev and ARGV[6] ~= '' then prev = ARGV[6] end
+if not prev then
+  if ARGV[6] ~= '' then
+    prev = ARGV[6]
+  else
+    local legacy = redis.call('GET', KEYS[1])
+    if legacy then return legacy end
+  end
+end
+if ARGV[8] ~= '' then redis.call('ZADD', KEYS[6], ARGV[4], ARGV[8]) end
 redis.call('SET', KEYS[1], ARGV[1])
 redis.call('SET', KEYS[3], ARGV[3])
 if asof ~= '' then redis.call('SET', KEYS[2], asof) else redis.call('DEL', KEYS[2]) end
@@ -103,14 +134,6 @@ const PUR_TX_PREFIX = 'onesub:purchase:tx:';
 const PUR_USER_PREFIX = 'onesub:purchase:user:';
 const PUR_USER_PRODUCT_PREFIX = 'onesub:purchase:user_product:';
 const PUR_NON_CONSUMABLE_PREFIX = 'onesub:purchase:nc:';
-/** SET KEYS[1] to ARGV[2] only if it still holds ARGV[1]. Returns 1 when set. */
-const COMPARE_AND_SET_SCRIPT = `
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-  redis.call('SET', KEYS[1], ARGV[2])
-  return 1
-end
-return 0
-`;
 const PUR_ALL = 'onesub:purchase:all';
 
 /**
@@ -160,32 +183,29 @@ async function accumulate<T, R>(
 }
 
 export class RedisSubscriptionStore implements SubscriptionStore {
-  constructor(private readonly redis: IORedis) {}
+  readonly googleOutbox: GoogleOutbox;
 
-  async save(sub: SubscriptionInfo): Promise<void> {
+  constructor(private readonly redis: IORedis) {
+    this.googleOutbox = redisOutbox(redis);
+  }
+
+  async save(sub: SubscriptionInfo, job?: GoogleJob): Promise<void> {
     const score = Date.now();
     const txKey = SUB_TX_PREFIX + sub.originalTransactionId;
     const ownerKey = SUB_OWNER_PREFIX + sub.originalTransactionId;
 
-    // Records written before the owner side-key existed have none; read the
-    // previous owner from the record once, and the script backfills the key.
-    let legacyPrevUserId = '';
-    if ((await this.redis.exists(ownerKey)) === 0) {
-      const prevRaw = await this.redis.get(txKey);
-      legacyPrevUserId = prevRaw ? (JSON.parse(prevRaw) as SubscriptionInfo).userId : '';
-    }
-
-    // One script, so the ordering check and every write are atomic: WATCH would
-    // not do, because it is per connection and this client is shared by
-    // concurrent requests and queue workers.
-    await this.redis.eval(
+    // The common path needs one round trip. For records predating the owner
+    // key the script returns the old JSON without writing. Retrying checks
+    // snapshot order and the current owner again before publishing any job.
+    const save = (legacyPrevUserId: string) => this.redis.eval(
       SAVE_SUBSCRIPTION_SCRIPT,
-      5,
+      6,
       txKey,
       SUB_AS_OF_PREFIX + sub.originalTransactionId,
       ownerKey,
       SUB_USER_PREFIX + sub.userId,
       SUB_ALL_SORTED,
+      JOBS,
       JSON.stringify(sub),
       sub.stateAsOf ?? '',
       sub.userId,
@@ -193,7 +213,12 @@ export class RedisSubscriptionStore implements SubscriptionStore {
       sub.originalTransactionId,
       legacyPrevUserId,
       SUB_USER_PREFIX,
+      job ? JSON.stringify(job) : '',
     );
+    const legacy = await save('');
+    if (typeof legacy === 'string') {
+      await save((JSON.parse(legacy) as SubscriptionInfo).userId);
+    }
   }
 
   async getByUserId(userId: string): Promise<SubscriptionInfo | null> {
@@ -202,7 +227,8 @@ export class RedisSubscriptionStore implements SubscriptionStore {
     const ids = await this.redis.zrevrange(userKey, 0, 0);
     if (ids.length === 0) return null;
     const raw = await this.redis.get(SUB_TX_PREFIX + ids[0]);
-    return raw ? (JSON.parse(raw) as SubscriptionInfo) : null;
+    const sub = raw ? (JSON.parse(raw) as SubscriptionInfo) : null;
+    return sub?.userId === userId ? sub : null;
   }
 
   async getAllByUserId(userId: string): Promise<SubscriptionInfo[]> {
@@ -210,7 +236,8 @@ export class RedisSubscriptionStore implements SubscriptionStore {
     const ids = await this.redis.zrevrange(userKey, 0, -1);
     if (ids.length === 0) return [];
     const raws = await this.redis.mget(...ids.map((id) => SUB_TX_PREFIX + id));
-    return raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as SubscriptionInfo);
+    return raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as SubscriptionInfo)
+      .filter(row => row.userId === userId);
   }
 
   async getByTransactionId(txId: string): Promise<SubscriptionInfo | null> {
@@ -305,45 +332,22 @@ export class RedisSubscriptionStore implements SubscriptionStore {
 }
 
 export class RedisPurchaseStore implements PurchaseStore {
-  constructor(private readonly redis: IORedis) {}
+  readonly googleOutbox: GoogleOutbox;
 
-  /**
-   * Claim "this user's copy of this non-consumable" for `transactionId` — the
-   * rule Postgres enforces with a partial unique index. SET NX makes the claim
-   * atomic between concurrent saves. Returns true when this call took a fresh
-   * claim (the caller releases it if its own write then fails); throws
-   * NON_CONSUMABLE_ALREADY_OWNED when another live transaction holds it.
-   */
-  private async claimNonConsumable(userId: string, productId: string, transactionId: string): Promise<boolean> {
-    const ncKey = PUR_NON_CONSUMABLE_PREFIX + userId + ':' + productId;
-    if ((await this.redis.set(ncKey, transactionId, 'NX')) === 'OK') {
-      // Rows written before this key existed have no claim. Look for one so a
-      // legacy owner is still honoured, and backfill the claim to it.
-      const legacy = await this.otherNonConsumable(userId, productId, transactionId);
-      if (legacy) {
-        await this.redis.set(ncKey, legacy);
-        throw purchaseConflict('NON_CONSUMABLE_ALREADY_OWNED');
-      }
-      return true;
+  constructor(private readonly redis: IORedis) {
+    this.googleOutbox = redisOutbox(redis);
+  }
+
+  // Recheck this value inside the committing Lua script. Older rows may lack a claim.
+  private async observedHolder(userId: string, productId: string, transactionId: string): Promise<string | null> {
+    const holder = await this.redis.get(PUR_NON_CONSUMABLE_PREFIX + userId + ':' + productId);
+    if (holder === transactionId) return holder;
+    const other = holder ? await this.getPurchaseByTransactionId(holder) : null;
+    if ((other?.type === 'non_consumable' && other.userId === userId && other.productId === productId) ||
+        await this.otherNonConsumable(userId, productId, transactionId)) {
+      throw purchaseConflict('NON_CONSUMABLE_ALREADY_OWNED');
     }
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const holder = await this.redis.get(ncKey);
-      if (holder === transactionId) return false;
-      if (holder === null) {
-        if ((await this.redis.set(ncKey, transactionId, 'NX')) === 'OK') return true;
-        continue;
-      }
-      // Rows are written before their claim, so a claim whose row is gone — a
-      // crash after the claim, or a moved/deleted row — is not ownership.
-      const raw = await this.redis.get(PUR_TX_PREFIX + holder);
-      const held = raw ? (JSON.parse(raw) as PurchaseInfo) : null;
-      if (held && held.userId === userId && held.productId === productId) {
-        throw purchaseConflict('NON_CONSUMABLE_ALREADY_OWNED');
-      }
-      // Take it over only if nobody else did meanwhile.
-      if ((await this.redis.eval(COMPARE_AND_SET_SCRIPT, 1, ncKey, holder, transactionId)) === 1) return false;
-    }
-    throw new Error('[onesub/redis] non-consumable claim is contended; retry');
+    return holder;
   }
 
   private async otherNonConsumable(userId: string, productId: string, transactionId: string): Promise<string | null> {
@@ -354,64 +358,72 @@ export class RedisPurchaseStore implements PurchaseStore {
     const raws = await this.redis.mget(...ids.map((id) => PUR_TX_PREFIX + id));
     for (const raw of raws) {
       const p = raw ? (JSON.parse(raw) as PurchaseInfo) : null;
-      if (p?.type === 'non_consumable') return p.transactionId;
+      if (p?.type === 'non_consumable' && p.userId === userId && p.productId === productId) return p.transactionId;
     }
     return null;
   }
 
-  /** Release a non-consumable claim, only if `transactionId` is the one holding it. */
-  private async releaseNonConsumable(userId: string, productId: string, transactionId: string): Promise<void> {
-    const ncKey = PUR_NON_CONSUMABLE_PREFIX + userId + ':' + productId;
-    if ((await this.redis.get(ncKey)) === transactionId) await this.redis.del(ncKey);
-  }
-
-  async savePurchase(purchase: PurchaseInfo): Promise<void> {
+  async savePurchase(purchase: PurchaseInfo, options?: PurchaseWrite): Promise<void> {
     const txKey = PUR_TX_PREFIX + purchase.transactionId;
 
-    // Atomically claim the transaction key with SET NX — only the first
-    // writer wins, which closes the GET-then-write race where two concurrent
-    // saves with different userIds could both pass a read-side owner check
-    // and both index the transaction (account-binding bypass).
-    const claimed = await this.redis.set(txKey, JSON.stringify(purchase), 'NX');
+    const { transactionId, productId, userId } = purchase;
+    const nc = purchase.type === 'non_consumable';
+    const ncKey = PUR_NON_CONSUMABLE_PREFIX + userId + ':' + productId;
+    const holder = nc ? await this.observedHolder(userId, productId, transactionId) : null;
 
-    if (claimed !== 'OK') {
-      // Key already exists — same TRANSACTION_BELONGS_TO_OTHER_USER semantics
-      // as Postgres / InMemory implementations. Without this guard a stolen
-      // receipt could be re-bound to a different account.
-      const existing = await this.redis.get(txKey);
-      const owner = existing ? (JSON.parse(existing) as PurchaseInfo).userId : null;
-      if (owner !== null && owner !== purchase.userId) throw purchaseConflict('TRANSACTION_BELONGS_TO_OTHER_USER');
-      // Same user: fall through to the index writes below instead of returning.
-      // They are idempotent (zadd/sadd), and skipping them would make a crash
-      // between the SET NX and the pipeline permanent — the tx key would exist
-      // with no indexes and no retry could ever backfill them.
-    }
+    // A single script publishes the transaction, ownership, indexes and job.
+    // Return the original record on a duplicate. Never index caller-supplied
+    // metadata for a transaction already owned by somebody else.
+    const result = await this.redis.eval(`
+      local current = redis.call('GET', KEYS[1])
+      if current then return current end
+      if ARGV[4] == '1' then
+        local owner = redis.call('GET', KEYS[2]) or ''
+        if owner ~= ARGV[5] then return 0 end
+      end
+      if ARGV[6] ~= '' then redis.call('ZADD', KEYS[6], ARGV[7], ARGV[6]) end
+      redis.call('SET', KEYS[1], ARGV[1])
+      if ARGV[4] == '1' then redis.call('SET', KEYS[2], ARGV[2]) end
+      redis.call('ZADD', KEYS[3], ARGV[3], ARGV[2])
+      redis.call('SADD', KEYS[4], ARGV[2])
+      redis.call('SADD', KEYS[5], ARGV[2])
+      return 1
+    `, 6, txKey, ncKey, PUR_USER_PREFIX + userId, PUR_USER_PRODUCT_PREFIX + userId + ':' + productId,
+    PUR_ALL, JOBS, JSON.stringify(purchase), transactionId, Date.parse(purchase.purchasedAt) || Date.now(),
+    nc ? '1' : '0', holder ?? '', options?.job ? JSON.stringify(options.job) : '', Date.now());
+    if (result === 1) return;
+    if (typeof result !== 'string') throw purchaseConflict('NON_CONSUMABLE_ALREADY_OWNED');
 
-    // The non-consumable claim is taken AFTER the row exists. A claim whose row
-    // is missing is therefore abandoned (a crash), never still in flight — the
-    // distinction claimNonConsumable relies on to take one over safely.
-    if (purchase.type === 'non_consumable') {
-      try {
-        await this.claimNonConsumable(purchase.userId, purchase.productId, purchase.transactionId);
-      } catch (err) {
-        if (claimed === 'OK') await this.redis.del(txKey);
-        throw err;
-      }
-    }
-
-    const score = Date.parse(purchase.purchasedAt) || Date.now();
-    const pipeline = this.redis.multi();
-    pipeline.zadd(PUR_USER_PREFIX + purchase.userId, score, purchase.transactionId);
-    pipeline.sadd(PUR_USER_PRODUCT_PREFIX + purchase.userId + ':' + purchase.productId, purchase.transactionId);
-    pipeline.sadd(PUR_ALL, purchase.transactionId);
-    await pipeline.exec();
+    const existing = JSON.parse(result) as PurchaseInfo;
+    if (existing.userId !== userId) throw purchaseConflict('TRANSACTION_BELONGS_TO_OTHER_USER');
+    // Repair legacy indexes only if neither a refund nor a transfer won the race.
+    const existingNc = existing.type === 'non_consumable';
+    const claim = existingNc ? await this.observedHolder(userId, existing.productId, transactionId) : null;
+    const repaired = await this.redis.eval(`
+      if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+      if ARGV[4] == '1' then
+        local owner = redis.call('GET', KEYS[2]) or ''
+        if owner ~= ARGV[5] and owner ~= ARGV[2] then return -1 end
+        redis.call('SET', KEYS[2], ARGV[2])
+      end
+      redis.call('ZADD', KEYS[3], ARGV[3], ARGV[2])
+      redis.call('SADD', KEYS[4], ARGV[2])
+      redis.call('SADD', KEYS[5], ARGV[2])
+      return 1
+    `, 5, txKey, PUR_NON_CONSUMABLE_PREFIX + userId + ':' + existing.productId,
+    PUR_USER_PREFIX + userId, PUR_USER_PRODUCT_PREFIX + userId + ':' + existing.productId, PUR_ALL,
+    result, transactionId, Date.parse(existing.purchasedAt) || Date.now(), existingNc ? '1' : '0', claim ?? '');
+    if (repaired === -1) throw purchaseConflict('NON_CONSUMABLE_ALREADY_OWNED');
+    if (repaired === 0) throw new Error('Purchase changed during restore, retry');
+    options?.onDuplicate?.();
   }
 
   async getPurchasesByUserId(userId: string): Promise<PurchaseInfo[]> {
     const ids = await this.redis.zrevrange(PUR_USER_PREFIX + userId, 0, -1);
     if (ids.length === 0) return [];
     const raws = await this.redis.mget(...ids.map((id) => PUR_TX_PREFIX + id));
-    return raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as PurchaseInfo);
+    return raws.filter((r): r is string => r != null).map((r) => JSON.parse(r) as PurchaseInfo)
+      .filter(row => row.userId === userId);
   }
 
   /**
@@ -432,6 +444,7 @@ export class RedisPurchaseStore implements PurchaseStore {
     return raws
       .filter((r): r is string => r != null)
       .map((r) => JSON.parse(r) as PurchaseInfo)
+      .filter(row => row.userId === userId && row.productId === productId)
       .sort((a, b) => Date.parse(b.purchasedAt) - Date.parse(a.purchasedAt));
   }
 
@@ -441,8 +454,11 @@ export class RedisPurchaseStore implements PurchaseStore {
   }
 
   async hasPurchased(userId: string, productId: string): Promise<boolean> {
-    const count = await this.redis.scard(PUR_USER_PRODUCT_PREFIX + userId + ':' + productId);
-    return count > 0;
+    const id = await this.redis.srandmember(PUR_USER_PRODUCT_PREFIX + userId + ':' + productId);
+    if (!id) return false;
+    const row = await this.getPurchaseByTransactionId(id);
+    if (row?.userId === userId && row.productId === productId) return true;
+    return (await this.getPurchasesForProduct(userId, productId)).length > 0;
   }
 
   async reassignPurchase(transactionId: string, newUserId: string): Promise<boolean> {
@@ -451,60 +467,73 @@ export class RedisPurchaseStore implements PurchaseStore {
     if (!raw) return false;
     const existing = JSON.parse(raw) as PurchaseInfo;
     if (existing.userId === newUserId) return true;
-    if (existing.type === 'non_consumable') {
-      await this.claimNonConsumable(newUserId, existing.productId, transactionId);
-      await this.releaseNonConsumable(existing.userId, existing.productId, transactionId);
-    }
+    const nc = existing.type === 'non_consumable';
+    const target = PUR_NON_CONSUMABLE_PREFIX + newUserId + ':' + existing.productId;
+    const holder = nc ? await this.observedHolder(newUserId, existing.productId, transactionId) : null;
 
     const updated: PurchaseInfo = { ...existing, userId: newUserId };
     const score = Date.parse(updated.purchasedAt) || Date.now();
     const oldUserProductKey = PUR_USER_PRODUCT_PREFIX + existing.userId + ':' + existing.productId;
     const newUserProductKey = PUR_USER_PRODUCT_PREFIX + newUserId + ':' + existing.productId;
 
-    const pipeline = this.redis.multi();
-    pipeline.set(txKey, JSON.stringify(updated));
-    pipeline.zrem(PUR_USER_PREFIX + existing.userId, transactionId);
-    pipeline.zadd(PUR_USER_PREFIX + newUserId, score, transactionId);
-    pipeline.srem(oldUserProductKey, transactionId);
-    pipeline.sadd(newUserProductKey, transactionId);
-    await pipeline.exec();
+    // Compare the observed row and destination claim before moving any indexes.
+    // A refund between GET and EVAL must never recreate the deleted purchase.
+    const moved = await this.redis.eval(`
+      if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+      if ARGV[5] == '1' then
+        if (redis.call('GET', KEYS[7]) or '') ~= ARGV[6] then return -1 end
+        if redis.call('GET', KEYS[6]) == ARGV[3] then redis.call('DEL', KEYS[6]) end
+        redis.call('SET', KEYS[7], ARGV[3])
+      end
+      redis.call('SET', KEYS[1], ARGV[2])
+      redis.call('ZREM', KEYS[2], ARGV[3])
+      redis.call('ZADD', KEYS[3], ARGV[4], ARGV[3])
+      redis.call('SREM', KEYS[4], ARGV[3])
+      redis.call('SADD', KEYS[5], ARGV[3])
+      return 1
+    `, 7, txKey, PUR_USER_PREFIX + existing.userId, PUR_USER_PREFIX + newUserId,
+    oldUserProductKey, newUserProductKey, PUR_NON_CONSUMABLE_PREFIX + existing.userId + ':' + existing.productId,
+    target, raw, JSON.stringify(updated), transactionId, score, nc ? '1' : '0', holder ?? '');
+    if (moved === -1) throw purchaseConflict('NON_CONSUMABLE_ALREADY_OWNED');
+    if (moved === 0) return (await this.getPurchaseByTransactionId(transactionId))?.userId === newUserId;
     return true;
   }
 
   async deletePurchases(userId: string, productId: string): Promise<number> {
-    const userProductKey = PUR_USER_PRODUCT_PREFIX + userId + ':' + productId;
-    const ids = await this.redis.smembers(userProductKey);
-    if (ids.length === 0) return 0;
-
-    const pipeline = this.redis.multi();
-    for (const id of ids) {
-      pipeline.del(PUR_TX_PREFIX + id);
-      pipeline.zrem(PUR_USER_PREFIX + userId, id);
-      pipeline.srem(PUR_ALL, id);
+    const ids = await this.redis.smembers(PUR_USER_PRODUCT_PREFIX + userId + ':' + productId);
+    let deleted = 0;
+    // A stale secondary index must never authorize deleting another owner's row.
+    for (let i = 0; i < ids.length; i += 64) {
+      const results = await Promise.all(ids.slice(i, i + 64).map(id =>
+        this.deleteCurrent(id, { userId, productId })));
+      deleted += results.filter(Boolean).length;
     }
-    pipeline.del(userProductKey);
-    // Every row for this user + product is going, so its claim goes too.
-    pipeline.del(PUR_NON_CONSUMABLE_PREFIX + userId + ':' + productId);
-    await pipeline.exec();
-    return ids.length;
+    return deleted;
   }
 
   async deletePurchaseByTransactionId(transactionId: string): Promise<boolean> {
+    return this.deleteCurrent(transactionId);
+  }
+
+  private async deleteCurrent(transactionId: string, scope?: { userId: string; productId: string }): Promise<boolean> {
     const txKey = PUR_TX_PREFIX + transactionId;
     const raw = await this.redis.get(txKey);
     if (!raw) return false;
     const existing = JSON.parse(raw) as PurchaseInfo;
-    if (existing.type === 'non_consumable') {
-      await this.releaseNonConsumable(existing.userId, existing.productId, transactionId);
-    }
-
-    const pipeline = this.redis.multi();
-    pipeline.del(txKey);
-    pipeline.zrem(PUR_USER_PREFIX + existing.userId, transactionId);
-    pipeline.srem(PUR_USER_PRODUCT_PREFIX + existing.userId + ':' + existing.productId, transactionId);
-    pipeline.srem(PUR_ALL, transactionId);
-    await pipeline.exec();
-    return true;
+    if (scope && (existing.userId !== scope.userId || existing.productId !== scope.productId)) return false;
+    const removed = await this.redis.eval(`
+      if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+      if redis.call('GET', KEYS[5]) == ARGV[2] then redis.call('DEL', KEYS[5]) end
+      redis.call('DEL', KEYS[1])
+      redis.call('ZREM', KEYS[2], ARGV[2])
+      redis.call('SREM', KEYS[3], ARGV[2])
+      redis.call('SREM', KEYS[4], ARGV[2])
+      return 1
+    `, 5, txKey, PUR_USER_PREFIX + existing.userId,
+    PUR_USER_PRODUCT_PREFIX + existing.userId + ':' + existing.productId, PUR_ALL,
+    PUR_NON_CONSUMABLE_PREFIX + existing.userId + ':' + existing.productId, raw, transactionId);
+    if (removed === 0 && await this.redis.get(txKey)) throw new Error('Purchase changed during refund, retry');
+    return removed === 1;
   }
 
   async listAll(): Promise<PurchaseInfo[]> {

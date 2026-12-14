@@ -17,7 +17,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { PurchaseInfo, SubscriptionInfo } from '@onesub/shared';
-import { PostgresSubscriptionStore, PostgresPurchaseStore } from '../stores/postgres.js';
+import { PostgresPool, PostgresSubscriptionStore, PostgresPurchaseStore } from '../stores/postgres.js';
 import { describeStoreContract, type StoreFactory } from './store-contract.js';
 import { describeFullFlow } from './full-flow.js';
 import {
@@ -82,10 +82,105 @@ describePg('Postgres stores', () => {
   });
 
   beforeEach(async () => {
-    await pool.query('TRUNCATE onesub_subscriptions, onesub_purchases');
+    await pool.query('TRUNCATE onesub_subscriptions, onesub_purchases, onesub_google_jobs');
   });
 
   // ── schema ───────────────────────────────────────────────────────────────
+
+  it('shares a bounded pool, rejects overflow and remains usable after the queue drains', async () => {
+    const shared = new PostgresPool(DATABASE_URL!, { max: 1, maxWaiting: 1 });
+    const subscriptions = new PostgresSubscriptionStore(shared);
+    const purchases = new PostgresPurchaseStore(shared);
+    try {
+      await subscriptions.save(sub());
+      const burst = await Promise.allSettled([
+        shared.query('SELECT pg_sleep(0.05)'),
+        purchases.savePurchase(purchase()),
+        subscriptions.getByUserId('alice'),
+      ]);
+      expect(burst.map(r => r.status)).toEqual(['fulfilled', 'fulfilled', 'rejected']);
+      expect(burst[2]).toMatchObject({ reason: { message: 'PostgreSQL queue full' } });
+      await subscriptions.close();
+      await purchases.close();
+      expect((await shared.query('SELECT 1')).rowCount).toBe(1);
+    } finally {
+      await shared.close();
+    }
+  });
+
+  it('limits statement time and recovers after cancellation', async () => {
+    for (const max of [0, -1, Infinity, 1.5]) {
+      expect(() => new PostgresPool(DATABASE_URL!, { max })).toThrow(RangeError);
+    }
+    const shared = new PostgresPool(DATABASE_URL!, { statementTimeoutMillis: 100 });
+    try {
+      await expect(shared.query('SELECT pg_sleep(1)')).rejects.toMatchObject({ code: '57014' });
+      expect((await shared.query('SELECT 1')).rowCount).toBe(1);
+    } finally {
+      await shared.close();
+    }
+  });
+
+  it('excludes only redundant inactive history from status without changing full reads', async () => {
+    await store.save(sub({ originalTransactionId: 'grant' }));
+    await store.save(sub({ originalTransactionId: 'old', status: 'expired' }));
+    await store.save(sub({ originalTransactionId: 'newest', status: 'expired' }));
+    await pool.query("UPDATE onesub_subscriptions SET updated_at = NOW() + INTERVAL '1 day' WHERE original_transaction_id = 'newest'");
+    const [first, second, full] = await Promise.all([
+      store.getStatusCandidates('alice'), store.getStatusCandidates('alice'), store.getAllByUserId('alice'),
+    ]);
+    expect(first.map(s => s.originalTransactionId)).toEqual(['newest', 'grant']);
+    expect(second).toEqual(first);
+    expect(first[0]).not.toBe(second[0]);
+    expect(full).toHaveLength(3);
+  });
+
+  it('updates only the status fields for current Google notifications', async () => {
+    const initial = sub({ platform: 'google', stateAsOf: '2026-01-01T00:00:00.000Z' });
+    await store.save(initial);
+    const at = '2026-03-01T00:00:00.000Z';
+    const id = initial.originalTransactionId;
+    expect(await store.tryUpdateGoogleStatus(id, 'on_hold', at)).toBe(true);
+    expect(await store.tryUpdateGoogleStatus(id, 'active', initial.stateAsOf!)).toBe(false);
+    expect(await store.tryUpdateGoogleStatus('missing', 'active', at)).toBe(false);
+    expect(await store.getByTransactionId(id)).toMatchObject({ ...initial, status: 'on_hold', stateAsOf: at });
+    await store.save(sub({ originalTransactionId: 'apple' }));
+    expect(await store.tryUpdateGoogleStatus('apple', 'on_hold', at)).toBe(false);
+  });
+
+  it('isolates concurrent reads by key across batches and never reuses stale results', async () => {
+    const a = sub({ originalTransactionId: 'a', userId: 'a,{}' });
+    const b = sub({ originalTransactionId: 'b', userId: 'bob' });
+    await Promise.all([store.save(a), store.save(b)]);
+    const groups = await Promise.all(Array.from({ length: 132 }, (_, i) =>
+      store.getAllByUserId([a.userId, b.userId, 'absent'][i % 3]!)));
+    for (const [i, rows] of groups.entries()) {
+      expect(rows.map(row => row.originalTransactionId)).toEqual([['a'], ['b'], []][i % 3]);
+    }
+    expect(groups[0]![0]).not.toBe(groups[3]![0]);
+    const [first, second, absent] = await Promise.all(['a', 'a', 'none'].map(id => store.getByTransactionId(id)));
+    expect(first).not.toBe(second);
+    expect(absent).toBeNull();
+    await store.save({ ...a, userId: 'bob' });
+    expect(await store.getAllByUserId(a.userId)).toEqual([]);
+    expect((await store.getByTransactionId('a'))?.userId).toBe('bob');
+    const [bad, good] = await Promise.allSettled([store.getAllByUserId('bad\0key'), store.getAllByUserId('bob')]);
+    expect(bad.status).toBe('rejected');
+    expect(good.status).toBe('fulfilled');
+  });
+
+  it('rolls back the grant when the job cannot be persisted', async () => {
+    await pool.query('ALTER TABLE onesub_google_jobs RENAME TO offline_jobs');
+    try {
+      const p = purchase();
+      await expect(purchaseStore.savePurchase(p, { job: {
+        operation: 'consume', receipt: 't', packageName: 'example', productId: p.productId, created: Date.now(),
+      } })).rejects.toThrow();
+      expect(await purchaseStore.getPurchaseByTransactionId(p.transactionId)).toBeNull();
+    } finally {
+      await pool.query('ALTER TABLE offline_jobs RENAME TO onesub_google_jobs');
+    }
+  });
 
   describe('schema', () => {
     it('keeps saving, as 0.27 did, while the 0.28 columns are not there yet', async () => {
@@ -102,6 +197,12 @@ describePg('Postgres stores', () => {
       }
       await store.save(sub({ stateAsOf: '2026-01-02T00:00:00.000Z' }));
       expect((await store.getByTransactionId('sub-1'))?.stateAsOf).toBe('2026-01-02T00:00:00.000Z');
+    });
+
+    it('initializes the shared outbox concurrently on first boot', async () => {
+      await pool.query('DROP TABLE onesub_google_jobs');
+      await Promise.all([store.initSchema(), purchaseStore.initSchema()]);
+      expect(await store.googleOutbox.lease()).toBeUndefined();
     });
 
     it('initSchema is safe to run repeatedly', async () => {
@@ -614,8 +715,9 @@ if (DATABASE_URL) {
       await sharedSubs.initSchema();
       await sharedPurchases.initSchema();
     },
+    durable: true,
     async reset() {
-      await sharedPool!.query('TRUNCATE onesub_subscriptions, onesub_purchases');
+      await sharedPool!.query('TRUNCATE onesub_subscriptions, onesub_purchases, onesub_google_jobs');
       return { subs: sharedSubs!, purchases: sharedPurchases! };
     },
     async teardown() {

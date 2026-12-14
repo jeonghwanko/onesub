@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, beforeEach } from 'vitest';
+import { vi, describe, expect, it, beforeAll, beforeEach } from 'vitest';
 import IORedisMock from 'ioredis-mock';
 import type { Redis } from 'ioredis';
 import {
@@ -138,6 +138,21 @@ describe('RedisSubscriptionStore', () => {
     expect(await store.listAll()).toHaveLength(1);
   });
 
+  it('uses one script without an owner preflight on a normal save', async () => {
+    const check = vi.spyOn(redis, 'exists');
+    const script = vi.spyOn(redis, 'eval');
+    try {
+      await store.save(baseSub);
+      await store.save({ ...baseSub, userId: 'bob' });
+      expect(check).not.toHaveBeenCalled();
+      expect(script).toHaveBeenCalledTimes(2);
+      expect(await store.getAllByUserId(baseSub.userId)).toEqual([]);
+    } finally {
+      check.mockRestore();
+      script.mockRestore();
+    }
+  });
+
   it('rebind still works for records written before the owner side-key existed', async () => {
     // Simulate a legacy record: full tx key + indexes, no onesub:sub:owner:* key.
     const legacy = { ...baseSub, originalTransactionId: 'tx-legacy' };
@@ -177,6 +192,32 @@ describe('RedisPurchaseStore', () => {
     await store.savePurchase(basePurchase);
     const fetched = await store.getPurchaseByTransactionId('p-1');
     expect(fetched).toEqual(basePurchase);
+  });
+
+  it('ignores a previous owner’s stale indexes after a transfer', async () => {
+    await store.savePurchase(basePurchase);
+    await store.reassignPurchase('p-1', 'bob');
+    await redis.zadd('onesub:purchase:user:alice', 1, 'p-1');
+    await redis.sadd('onesub:purchase:user_product:alice:remove_ads', 'p-1');
+    expect(await store.getPurchasesByUserId('alice')).toEqual([]);
+    expect(await store.getPurchasesForProduct('alice', 'remove_ads')).toEqual([]);
+    expect(await store.hasPurchased('alice', 'remove_ads')).toBe(false);
+    expect(await store.deletePurchases('alice', 'remove_ads')).toBe(0);
+    expect(await store.hasPurchased('bob', 'remove_ads')).toBe(true);
+  });
+
+  it('never resurrects a purchase deleted between transfer lookup and commit', async () => {
+    await store.savePurchase(basePurchase);
+    const key = 'onesub:purchase:tx:p-1';
+    const snapshot = await redis.get(key);
+    await store.deletePurchaseByTransactionId('p-1');
+    const read = vi.spyOn(redis, 'get').mockResolvedValueOnce(snapshot);
+    try {
+      expect(await store.reassignPurchase('p-1', 'bob')).toBe(false);
+      expect(await store.getPurchaseByTransactionId('p-1')).toBeNull();
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('refuses cross-user reuse of the same transactionId', async () => {

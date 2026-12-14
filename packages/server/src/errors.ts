@@ -1,3 +1,4 @@
+import type { ValidationFailure } from './services/validation.js';
 import type { ErrorRequestHandler, Response } from 'express';
 import { z } from 'zod';
 import type { OneSubErrorCode } from '@onesub/shared';
@@ -19,6 +20,16 @@ export function sendError(
   extra: Record<string, unknown> = {},
 ): void {
   res.status(status).json({ ...extra, error, errorCode: code });
+}
+
+export function sendValidationFailure(
+  res: Response,
+  failure: ValidationFailure,
+  extra: Record<string, unknown>,
+): void {
+  const status = failure.code === ONESUB_ERROR_CODE.TRANSACTION_BELONGS_TO_OTHER_USER ? 409
+    : failure.code === ONESUB_ERROR_CODE.RECEIPT_VALIDATION_FAILED ? 422 : 500;
+  sendError(res, status, failure.code, failure.message, extra);
 }
 
 /**

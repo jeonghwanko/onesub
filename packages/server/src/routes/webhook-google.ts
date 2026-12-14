@@ -322,15 +322,7 @@ export async function processGoogleNotification(
 
   const { notificationType, purchaseToken, subscriptionId, packageName, stateAsOf: eventAt } = work.notification;
 
-  const existing = await store.getByTransactionId(purchaseToken);
-  // An RTDN older than state already applied must not set the status it
-  // implies. A live re-fetch below is still applied — it is current by
-  // construction — but the stale notification's own status is not.
-  // A revocation (refund) is final, like a voided purchase: it applies whatever
-  // its time, so it is never dropped as stale when Play cannot be read.
-  const stale = !isGoogleRevokedNotification(notificationType) && isStaleSnapshot(existing, eventAt);
-
-  let finalStatus: SubscriptionInfo['status'];
+  let finalStatus: SubscriptionInfo['status'] | undefined;
   if (isGoogleActiveNotification(notificationType)) {
     finalStatus = SUBSCRIPTION_STATUS.ACTIVE;
   } else if (isGoogleGracePeriodNotification(notificationType)) {
@@ -345,14 +337,21 @@ export async function processGoogleNotification(
     finalStatus = SUBSCRIPTION_STATUS.CANCELED;
   } else if (isGoogleExpiredNotification(notificationType)) {
     finalStatus = SUBSCRIPTION_STATUS.EXPIRED;
-  } else {
-    // Unknown/benign notification types (e.g. PAUSE_SCHEDULE_CHANGED,
-    // DEFERRED) must not resurrect a canceled/expired record — preserve the
-    // stored status; the re-fetch below corrects it when credentials exist.
-    finalStatus = existing?.status ?? SUBSCRIPTION_STATUS.ACTIVE;
   }
 
   const subGoogleCfg = googleFor(packageName);
+  // Only simple, timestamped events can skip the read. Keep live re-fetches,
+  // final revocations and price-change hooks on the full reconciliation path.
+  if (finalStatus && eventAt && !subGoogleCfg?.serviceAccountKey &&
+      !isGoogleRevokedNotification(notificationType) &&
+      !isGooglePriceChangeConfirmedNotification(notificationType) &&
+      await store.tryUpdateGoogleStatus?.(purchaseToken, finalStatus, eventAt)) return;
+
+  const existing = await store.getByTransactionId(purchaseToken);
+  // Unknown notifications must preserve the stored state. A revocation is
+  // final even when older, while a stale ordinary event requires a live refresh.
+  finalStatus ??= existing?.status ?? SUBSCRIPTION_STATUS.ACTIVE;
+  const stale = !isGoogleRevokedNotification(notificationType) && isStaleSnapshot(existing, eventAt);
 
   if (isGooglePriceChangeConfirmedNotification(notificationType) && subGoogleCfg?.onPriceChangeConfirmed) {
     const hook = subGoogleCfg.onPriceChangeConfirmed;

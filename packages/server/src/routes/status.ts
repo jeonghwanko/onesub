@@ -32,10 +32,10 @@ export function createStatusRouter(store: SubscriptionStore): Router {
     }
 
     try {
-      // Every record, not just the most recently written: a webhook touching
+      // Consider more than the most recently written record: a webhook touching
       // an old, expired subscription makes it the newest row, and reading only
       // that one hid a still-active subscription for another product.
-      const subs = await store.getAllByUserId(userId);
+      const subs = await (store.getStatusCandidates?.(userId) ?? store.getAllByUserId(userId));
       if (subs.length === 0) {
         const response: StatusResponse = { active: false, subscription: null };
         res.status(200).json(response);

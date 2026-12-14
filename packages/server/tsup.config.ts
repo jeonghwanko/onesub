@@ -24,6 +24,8 @@ export default defineConfig({
   clean: false,
   splitting: false,
   treeshake: true,
+  // Compact emitted code while retaining function names and source maps for diagnostics.
+  minifyWhitespace: true,
   target: 'node20',
   external: [
     '@onesub/shared',

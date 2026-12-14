@@ -60,3 +60,56 @@ The shipped scripts fail the run if:
 
 These targets are calibrated against in-memory; raise them locally when
 benchmarking Postgres at scale (network round-trip dominates).
+
+## Real store checks
+
+Use **empty disposable instances** bound to `127.0.0.1`. The recovery worker leases
+and removes queued jobs and the load generator leaves test records behind. Never
+use a tunnel to a shared database. Set `ONESUB_BENCH_POSTGRES` and
+`ONESUB_BENCH_REDIS` to the respective connection URLs. Use durable PostgreSQL
+settings and Redis AOF with `appendfsync always` and `noeviction` for the crash test.
+Build the checkout first with `npm run build`.
+
+1. Run `node bench/recovery.mjs prepare trial1`. This leaves one leased job and
+   one pending job per database. Only one of 16 simultaneous leases may succeed.
+2. Interrupt and restart only the disposable instances, keeping their data directories.
+3. Run `node bench/recovery.mjs verify trial1` with the same ID. Allow the two-minute
+   lease to expire. The worker uses synthetic Google HTTP responses. Verification
+   checks both operations, purchase replay and retained ownership.
+4. Run `node bench/real-stores.mjs redis` and `node bench/real-stores.mjs postgres`
+   separately. Append `race` to run just the concurrency checks.
+
+Each run uses two loopback Node processes sharing a store. Ten rounds of 64
+requests test same-owner replay, competing owners and non-consumable uniqueness.
+The load phases run for `BENCH_SECONDS` each (default 30). This Node client uses
+closed-loop concurrency with no think time. It reports completed requests per
+second and end-to-end milliseconds including response parsing. Compare the
+percentiles with the k6 targets as a guide. Client and server share the host.
+
+The read phase uses 1,000 active subscriptions. Purchase validation uses distinct
+mock Google receipts. Synthetic on-hold webhooks update existing subscriptions.
+The driver compares purchase counts and last event timestamps with storage after
+the run. Neither live store validation nor external network latency is measured.
+
+To repeat reads at concurrency 5, 20 and 50 against the same users after the
+webhooks, use `node bench/real-stores.mjs postgres reads RUN_ID` with the
+printed run UUID. Substitute `redis` and its UUID for the other backend.
+
+Set `BENCH_PG_TIMING=1` on both runs to record pool acquisition (`wait`) and
+query round-trip (`sql`) percentiles in milliseconds. Only benchmark workers
+instrument the pg callbacks. Connection acquisition includes new connections.
+Query timing includes network, decoding and event-loop delays. Use EXPLAIN
+ANALYZE separately for database execution time. Counts are per database call,
+so batching can reduce them below the number of HTTP requests. Run comparisons
+with fresh databases and the same load parameters.
+
+With timing enabled, `loopMsByWorker` reports each HTTP worker's event-loop
+delay percentiles in milliseconds at 10 ms resolution. It includes the sampling
+interval. Run `node bench/real-stores.mjs postgres load` to compare throughput
+without warming the pool with the race suite. Run `race` separately to check
+correctness. The current build shares one pool per process. Older builds that
+only take connection strings open a pool per store. Do not run different load
+tests or the unit suite concurrently on the same host.
+
+For PostgreSQL-only recovery, append `postgres` to both recovery commands.
+Use the same disposable database and trial ID before and after the restart.

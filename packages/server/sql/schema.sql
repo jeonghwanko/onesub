@@ -79,3 +79,10 @@ CREATE INDEX IF NOT EXISTS idx_onesub_purchases_user_product
 CREATE UNIQUE INDEX IF NOT EXISTS idx_onesub_purchases_non_consumable
   ON onesub_purchases (user_id, product_id)
   WHERE type = 'non_consumable';
+
+CREATE TABLE IF NOT EXISTS onesub_google_jobs (
+  id BIGSERIAL PRIMARY KEY,
+  payload JSONB NOT NULL,
+  available_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_onesub_google_due ON onesub_google_jobs (available_at);

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { SUBSCRIPTIONS_SCHEMA_SQL, PURCHASES_SCHEMA_SQL } from '../stores/schema.js';
+import { GOOGLE_JOBS_SCHEMA_SQL, SUBSCRIPTIONS_SCHEMA_SQL, PURCHASES_SCHEMA_SQL } from '../stores/schema.js';
 
 /**
  * Parity check between the canonical SQL file (sql/schema.sql) and the
@@ -34,6 +34,10 @@ describe('schema SQL parity', () => {
     const n = normalize(sqlFile);
     expect(n).toContain('create table if not exists onesub_subscriptions');
     expect(n).toContain('create table if not exists onesub_purchases');
+  });
+
+  it('Google outbox matches schema.sql', () => {
+    expect(normalize(sqlFile)).toContain(normalize(GOOGLE_JOBS_SCHEMA_SQL));
   });
 
   it('subscriptions DDL constant appears verbatim in schema.sql', () => {

@@ -14,6 +14,7 @@ import {
   validateGoogleProductReceipt,
   validateGoogleReceipt,
   validateGoogleReceiptOrThrow,
+  performGoogleAction,
   acknowledgeGoogleSubscription,
   acknowledgeGoogleProduct,
 } from '../providers/google.js';
@@ -585,6 +586,21 @@ describe('acknowledgeGoogleSubscription', () => {
     const fetchSpy = vi.spyOn(global, 'fetch');
     await acknowledgeGoogleSubscription('tok', 'pro', { ...makeGoogleConfig(), mockMode: true });
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('Google consumption recovery', () => {
+  it.each([0, 1])('checks consumption state %i after a rejected retry', async (consumptionState) => {
+    vi.spyOn(global, 'fetch').mockImplementation(async (url) => {
+      if (urlHost(url) === 'oauth2.googleapis.com') {
+        return Response.json({ access_token: 'tok', expires_in: 3600 });
+      }
+      return String(url).endsWith(':consume')
+        ? new Response(null, { status: 400 })
+        : Response.json({ consumptionState });
+    });
+    expect(await performGoogleAction('consume', 'token', 'coins', makeGoogleConfig()))
+      .toBe(consumptionState === 1);
   });
 });
 
