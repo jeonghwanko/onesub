@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>In-app purchase integration for Expo teams · OneSub</title>
+<meta name="description" content="A scoped Apple and Google Play integration pilot for Expo agencies that want to run purchase validation on their client's own backend.">
+<link rel="canonical" href="https://onesub.oddbout.com/integration">
+<meta property="og:title" content="In-app purchase integration for Expo teams · OneSub">
+<meta property="og:description" content="One Expo app, one product, both stores. A scoped integration and handoff on your client's backend.">
+<meta property="og:url" content="https://onesub.oddbout.com/integration">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://onesub.oddbout.com/og.png">
+<meta name="theme-color" content="#0b0b13">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0b0b13;--ink:#f7f4ff;--sub:#c2bed2;--violet:#c7b6ff;--mint:#76eaca;--line:#363046}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{width:min(1090px,calc(100% - 40px));margin-inline:auto}
+a{color:var(--violet);text-underline-offset:4px}a:focus-visible{outline:3px solid var(--mint);outline-offset:5px}
+header,footer{border-bottom:1px solid var(--line)}nav,footer .wrap{min-height:68px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+nav a,.brand{text-decoration:none}.brand{display:inline-flex;gap:10px;align-items:center;color:var(--ink);font-size:22px;font-weight:750;letter-spacing:-.04em}
+.brand:before{content:"";display:block;width:22px;height:22px;border:5px solid var(--violet);border-radius:50%}
+.hero{border-bottom:1px solid var(--line);background:radial-gradient(ellipse at 82% 60%,#211742,transparent 62%)}
+.hero>.wrap{display:grid;grid-template-columns:1.3fr 1fr;gap:40px;align-items:center;padding-block:76px 68px}
+.eyebrow,.sample{color:var(--mint);font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.11em;text-transform:uppercase}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(36px,5.4vw,70px);line-height:1.05;letter-spacing:-.055em;margin-block:15px 18px}h1 em{color:var(--violet);font-style:normal}
+h2{font-size:clamp(28px,4vw,43px);line-height:1.12;letter-spacing:-.035em;margin:10px 0 18px}h3{font-size:19px;line-height:1.3;margin-bottom:8px}
+p,li{color:var(--sub)}.hero p{max-width:48ch;font-size:18px}
+.cta{display:inline-flex;min-height:46px;align-items:center;padding:10px 17px;border-radius:10px;background:var(--violet);color:#160d2b;font-weight:750;text-decoration:none;margin-top:23px}
+.cta:hover{background:#e4d9ff}
+.preview{border:1px solid #514167;border-radius:18px;background:#171326;overflow:hidden;box-shadow:0 18px 48px #07060c55}
+.preview p{font-size:14px}.preview>div{padding:16px 20px}.preview>div+div{border-top:1px solid var(--line)}
+.preview strong{display:block;font-size:17px;margin-top:5px}.preview .sample{font-size:11px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.steps article{padding:20px;border:1px solid var(--line);border-radius:13px;background:#12101b}
+.steps h3{margin-top:10px}section.wrap{padding-block:48px;border-bottom:1px solid var(--line)}
+.contact{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}.contact ul{margin:8px 0 0;padding-inline-start:22px}
+footer{border:0}footer .wrap{color:var(--sub);font-size:14px}
+@media(max-width:730px){.hero>.wrap,.contact{grid-template-columns:minmax(0,1fr);gap:24px}.hero>.wrap{padding-block:40px}.steps{grid-template-columns:minmax(0,1fr)}section.wrap{padding-block:33px}}
+</style>
+</head>
+<body>
+<header><nav class="wrap" aria-label="Main navigation"><a class="brand" href="/">OneSub</a><a href="/docs">Developer docs</a></nav></header>
+<main>
+<section class="hero"><div class="wrap">
+<div>
+<p class="eyebrow">For mobile development teams</p>
+<h1>Ship in-app purchases on <em>your client’s backend.</em></h1>
+<p>One Expo app, one product, both stores. We help you integrate OneSub, check purchase and restore in sandbox, and hand over the code and runbook.</p>
+<a class="cta" href="#contact">Discuss an integration</a>
+</div>
+<aside class="preview" aria-label="What the pilot covers">
+<div><p class="sample">Pilot scope · example</p><strong>App Store + Google Play</strong><p>Start with one product in a new Expo app.</p></div>
+<div><p class="sample">Deployment</p><strong>Your client’s server</strong><p>Purchase verification and entitlement data stay on infrastructure your team controls.</p></div>
+<div><p class="sample">Acceptance</p><strong>Purchase, restore, retry</strong><p>Agree on the expected access changes before testing. No live charges in the pilot.</p></div>
+</aside>
+</div></section>
+<section class="wrap" aria-labelledby="scope"><p class="eyebrow">What you get</p><h2 id="scope">A handoff your team can run.</h2>
+<div class="steps">
+<article><p class="sample">01 · Fit</p><h3>Scope the app</h3><p>Confirm the billing library, backend, store accounts and product type. Existing subscriber migration is scoped separately.</p></article>
+<article><p class="sample">02 · Verify</p><h3>Test both stores</h3><p>Agree on purchase, restore where applicable and retry behavior. Verify that a retry does not grant the same purchase twice.</p></article>
+<article><p class="sample">03 · Handoff</p><h3>Keep the code</h3><p>Receive integration changes, a record of sandbox checks, and deployment and troubleshooting notes. You keep operating the server.</p></article>
+</div>
+</section>
+<section class="wrap" aria-labelledby="evidence"><p class="eyebrow">See the project</p><h2 id="evidence">Try the public local demo.</h2>
+<p>The open-source toolkit can be tested with mock receipts without store credentials. The demo does not prove a live store purchase or a production deployment.</p>
+<p><a href="https://github.com/jeonghwanko/onesub/blob/master/docs/TESTING.md">Read the test guide</a> · <a href="https://github.com/jeonghwanko/onesub">View the MIT-licensed code</a></p>
+</section>
+<section class="wrap contact" id="contact" aria-labelledby="contact-title"><div><p class="eyebrow">Next step</p><h2 id="contact-title">Have a project coming up?</h2>
+<p>If we sent you this page, reply to that email for a private scoping conversation. For general technical questions, <a href="/setup">see OneSub’s setup help</a>.</p></div>
+<div><h3>Tell us three things</h3><ul><li>Your framework and the stores you’re targeting.</li><li>The first in-app product you want to ship.</li><li>Where you want purchase verification to run.</li></ul><p>Please don’t send credentials, receipts, or customer data.</p></div>
+</section>
+</main>
+<footer><div class="wrap"><a class="brand" href="/">OneSub</a><span>Open source · MIT</span><a href="/docs">Developer docs</a></div></footer>
+</body>
+</html>
