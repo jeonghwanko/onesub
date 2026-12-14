@@ -30,6 +30,7 @@ h2{font-size:clamp(28px,4vw,43px);line-height:1.12;letter-spacing:-.035em;margin
 p,li{color:var(--sub)}.hero p{max-width:48ch;font-size:18px}
 .cta{display:inline-flex;min-height:46px;align-items:center;padding:10px 17px;border-radius:10px;background:var(--violet);color:#160d2b;font-weight:750;text-decoration:none;margin-top:23px}
 .cta:hover{background:#e4d9ff}
+.hero p.hero-note{font-size:14px;margin-top:9px}
 .preview{border:1px solid #514167;border-radius:18px;background:#171326;overflow:hidden;box-shadow:0 18px 48px #07060c55}
 .preview p{font-size:14px}.preview>div{padding:16px 20px}.preview>div+div{border-top:1px solid var(--line)}
 .preview strong{display:block;font-size:17px;margin-top:5px}.preview .sample{font-size:11px}
@@ -49,7 +50,8 @@ footer{border:0}footer .wrap{color:var(--sub);font-size:14px}
 <p class="eyebrow">For mobile development teams</p>
 <h1>Ship in-app purchases on <em>your client’s backend.</em></h1>
 <p>One Expo app, one product, both stores. We help you integrate OneSub, check purchase and restore in sandbox, and hand over the code and runbook.</p>
-<a class="cta" href="#contact">Discuss an integration</a>
+<a class="cta" href="#contact">Request a paid pilot</a>
+<p class="hero-note">No payment to inquire. We agree on a fixed quote and send a PayPal invoice before work starts.</p>
 </div>
 <aside class="preview" aria-label="What the pilot covers">
 <div><p class="sample">Pilot scope · example</p><strong>App Store + Google Play</strong><p>Start with one product in a new Expo app.</p></div>
@@ -64,13 +66,20 @@ footer{border:0}footer .wrap{color:var(--sub);font-size:14px}
 <article><p class="sample">03 · Handoff</p><h3>Keep the code</h3><p>Receive integration changes, a record of sandbox checks, and deployment and troubleshooting notes. You keep operating the server.</p></article>
 </div>
 </section>
+<section class="wrap" aria-labelledby="process"><p class="eyebrow">From first email to handoff</p><h2 id="process">How the paid pilot works</h2>
+<div class="steps">
+<article><p class="sample">01 · Ask</p><h3>Tell us what you’re shipping</h3><p>Share your app stack, first in-app product, and target launch. We’ll discuss fit and scope by email. There’s no charge for the inquiry.</p></article>
+<article><p class="sample">02 · Agree and pay</p><h3>Review a fixed quote</h3><p>We agree on scope, price, timeline, what counts as done, and when payments are due. Once you approve, we email a private PayPal invoice link for the agreed upfront amount. Pay through that link; no payment details by email.</p></article>
+<article><p class="sample">03 · Verify and hand off</p><h3>Review the sandbox results</h3><p>We start once the upfront payment clears. You review the agreed sandbox checks and receive the code and runbook. Any remaining balance is invoiced at the milestone in your quote.</p></article>
+</div>
+</section>
 <section class="wrap" aria-labelledby="evidence"><p class="eyebrow">See the project</p><h2 id="evidence">Try the public local demo.</h2>
 <p>The open-source toolkit can be tested with mock receipts without store credentials. The demo does not prove a live store purchase or a production deployment.</p>
 <p><a href="https://github.com/jeonghwanko/onesub/blob/master/docs/TESTING.md">Read the test guide</a> · <a href="https://github.com/jeonghwanko/onesub">View the MIT-licensed code</a></p>
 </section>
 <section class="wrap contact" id="contact" aria-labelledby="contact-title"><div><p class="eyebrow">Next step</p><h2 id="contact-title">Have a project coming up?</h2>
-<p>If we sent you this page, reply to that email for a private scoping conversation. For general technical questions, <a href="/setup">see OneSub’s setup help</a>.</p></div>
-<div><h3>Tell us three things</h3><ul><li>Your framework and the stores you’re targeting.</li><li>The first in-app product you want to ship.</li><li>Where you want purchase verification to run.</li></ul><p>Please don’t send credentials, receipts, or customer data.</p></div>
+<p>If you received this link by email, reply to that message to request a quote. Keep project details in that private email thread. For general technical questions, <a href="/setup">see OneSub’s setup help</a>.</p></div>
+<div><h3>Tell us three things</h3><ul><li>Your framework and the stores you’re targeting.</li><li>The first in-app product you want to ship.</li><li>Where purchase verification should run and when you plan to launch.</li></ul><p>Please don’t send credentials, receipts, or customer data.</p></div>
 </section>
 </main>
 <footer><div class="wrap"><a class="brand" href="/">OneSub</a><span>Open source · MIT</span><a href="/docs">Developer docs</a></div></footer>
