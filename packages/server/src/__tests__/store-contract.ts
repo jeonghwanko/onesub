@@ -24,6 +24,7 @@ import type { PurchaseStore, SubscriptionStore } from '../store.js';
 
 export interface StoreFactory {
   name: string;
+  durable?: boolean;
   setup(): Promise<void>;
   /** Empty stores for one test. */
   reset(): Promise<{ subs: SubscriptionStore; purchases: PurchaseStore }>;
@@ -83,10 +84,42 @@ function describeSubscriptionContract(factory: StoreFactory): void {
   describe(`${factory.name} — SubscriptionStore contract`, () => {
     let subs: SubscriptionStore;
 
+    if (factory.durable) {
+      it('persists the subscription job but skips a stale snapshot', async () => {
+        const job = {
+          operation: 'subscription' as const, receipt: 'token', productId: 'pro_monthly',
+          packageName: 'example', created: Date.now(),
+        };
+        await subs.save(sub({ platform: 'google', stateAsOf: '2026-02-01T00:00:00.000Z' }), job);
+        await subs.save(sub({ platform: 'google', stateAsOf: '2026-01-01T00:00:00.000Z' }),
+          { ...job, receipt: 'stale' });
+        const box = subs.googleOutbox!;
+        const leased = await box.lease();
+        expect(leased?.payload).toEqual(job);
+        await box.complete(leased!.id);
+        expect(await box.lease()).toBeUndefined();
+      });
+    }
+
     beforeAll(() => factory.setup());
     afterAll(() => factory.teardown());
     beforeEach(async () => {
       ({ subs } = await factory.reset());
+    });
+
+    it('keeps newest fallback, potential grants and replacement links in status reads', async () => {
+      for (const record of [
+        sub({ originalTransactionId: 'paid' }),
+        sub({ originalTransactionId: 'old' }),
+        sub({ originalTransactionId: 'replacement', linkedPurchaseToken: 'old', status: 'expired' }),
+        sub({ originalTransactionId: 'newest', status: 'expired' }),
+      ]) {
+        await subs.save(record);
+        await tick();
+      }
+      const candidates = await (subs.getStatusCandidates?.('alice') ?? subs.getAllByUserId('alice'));
+      expect(ids(candidates)).toEqual(['newest', 'replacement', 'old', 'paid']);
+      expect(await subs.getAllByUserId('alice')).toHaveLength(4);
     });
 
     it('round-trips every field, including the optional ones', async () => {
@@ -210,6 +243,33 @@ function describePurchaseContract(factory: StoreFactory): void {
     beforeEach(async () => {
       ({ purchases } = await factory.reset());
     });
+
+    it('reports exactly one fresh claim even when all writers saw an empty store', async () => {
+      const results = await Promise.all(Array.from({ length: 6 }, async () => {
+        let fresh = true;
+        await purchases.savePurchase(purchase(), { onDuplicate: () => { fresh = false; } });
+        return fresh;
+      }));
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(await purchases.listAll()).toEqual([purchase()]);
+    });
+
+    if (factory.durable) {
+      it('enqueues only the winning write and leases it exclusively', async () => {
+        const job = {
+          operation: 'consume' as const, receipt: 'token', productId: 'coins',
+          packageName: 'example', created: Date.now(),
+        };
+        await Promise.all([1, 2].map(() => purchases.savePurchase(purchase(), { job })));
+        const box = purchases.googleOutbox!;
+        const leases = await Promise.all([box.lease(), box.lease()]);
+        const leased = leases.filter((row) => row !== undefined);
+        expect(leased).toHaveLength(1);
+        expect(leased[0]?.payload).toEqual(job);
+        await box.complete(leased[0]!.id);
+        expect(await box.lease()).toBeUndefined();
+      });
+    }
 
     it('round-trips a purchase', async () => {
       const p = purchase({ quantity: 3, type: 'non_consumable', productId: 'lifetime' });

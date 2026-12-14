@@ -230,6 +230,18 @@ describe('server error codes', () => {
       expect(res.body.errorCode).toBe(ONESUB_ERROR_CODE.TRANSACTION_NOT_FOUND);
     });
 
+    it('generates a distinct UUID for each manual consumable grant', async () => {
+      const ids = await Promise.all([1, 2].map(async () => {
+        const res = await request(app).post('/onesub/purchase/admin/grant')
+          .set('x-admin-secret', 'test-admin-secret')
+          .send({ platform: 'apple', userId: 'grant-user', productId: 'coins', type: 'consumable' });
+        expect(res.status).toBe(200);
+        return res.body.purchase.transactionId;
+      }));
+      expect(ids[0]).toMatch(/^admin_grant_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+      expect(ids[1]).not.toBe(ids[0]);
+    });
+
     it('grant with bad body → errorCode: INVALID_INPUT', async () => {
       const res = await request(app)
         .post('/onesub/purchase/admin/grant')

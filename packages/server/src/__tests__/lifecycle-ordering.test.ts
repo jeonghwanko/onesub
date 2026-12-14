@@ -17,9 +17,9 @@ import { ROUTES, SUBSCRIPTION_STATUS } from '@onesub/shared';
 import { createValidateRouter } from '../routes/validate.js';
 import { createWebhookRouter } from '../routes/webhook.js';
 import { createStatusRouter } from '../routes/status.js';
-import { lockTransaction } from '../routes/purchase.js';
+import { lockTransaction } from '../services/purchase.js';
 import { evaluateEntitlementFrom } from '../routes/entitlements.js';
-import { InMemorySubscriptionStore, InMemoryPurchaseStore } from '../store.js';
+import { InMemorySubscriptionStore, InMemoryPurchaseStore, StoreBusyError } from '../store.js';
 import { FAKE_SERVICE_ACCOUNT_KEY } from './test-utils.js';
 import { isStaleSnapshot, laterStateAsOf, isoFromEpochMs, snapshotTimeFromEpochMs } from '../lifecycle.js';
 
@@ -517,6 +517,20 @@ describe('third review: money-path regressions', () => {
     const res = await request(app).post(ROUTES.VALIDATE).send({ platform: 'apple', receipt: revoked, userId: 'u1', productId: 'pro_monthly' });
     expect(res.body.subscription.status).toBe(SUBSCRIPTION_STATUS.CANCELED);
     expect((await request(app).get(ROUTES.STATUS).query({ userId: 'u1' })).body.active).toBe(false);
+  });
+
+  it('a full queue must not bypass snapshot guards by writing without the prior state', async () => {
+    const store = new InMemorySubscriptionStore();
+    store.getByTransactionId = () => Promise.reject(new StoreBusyError('queue full'));
+    const save = vi.spyOn(store, 'save');
+    const app = express();
+    app.use(express.json(), createValidateRouter(config, store));
+    const t = Date.now();
+    const res = await request(app).post(ROUTES.VALIDATE).send({
+      platform: 'apple', receipt: appleTx('busy', t + DAY, t), userId: 'u1', productId: 'pro_monthly',
+    });
+    expect(res.status).toBe(500);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('a store lookup failure does not fail the purchase validation (0.27 parity)', async () => {

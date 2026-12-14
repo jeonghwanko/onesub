@@ -229,3 +229,11 @@ included CLI template, standalone server entrypoint, examples, dashboard, and E2
 
 See [`TESTING.md`](TESTING.md) for E2E-only variables. Keep multiline PEM and JSON values intact
 when loading them from a secret manager.
+
+## Google acknowledgement worker
+
+`OneSubMiddlewareConfig.googleAcknowledgements` accepts a `GoogleAcknowledgements`
+instance from `@onesub/server`. Omit it to keep immediate best-effort Google Play
+acknowledgement and consumption. Enabling it requires two outbox-capable stores.
+See the [middleware example](../packages/server/README.md#durable-google-acknowledgement-and-consumption)
+and [deployment requirements](DEPLOYMENT.md#google-acknowledgement-recovery).

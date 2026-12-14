@@ -345,3 +345,21 @@ Custom stores/queues should provide equivalent lifecycle handling in the host.
 - [ ] Dead letters, provider timeouts, and validation error rates are monitored.
 - [ ] Graceful shutdown closes HTTP, queue, database, and Redis resources.
 - [ ] Sandbox and production receipt flows have been smoke-tested.
+
+## Google acknowledgement recovery
+
+Before enabling [the worker](CONFIGURATION.md#google-acknowledgement-worker), run the updated
+PostgreSQL schema or enable persistence and a no-eviction policy on Redis. Protect
+`onesub_google_jobs` or the Redis sorted set `onesub:google:jobs` and backups like
+receipts. Pending jobs include purchase tokens in plaintext. They contain no service account keys.
+Use isolated storage per deployment and identical app mappings across workers.
+Enable the option on every instance. Older instances still use best-effort delivery.
+
+Workers poll at startup and every five seconds. A two-minute lease allows another worker to
+retry after a crash. Delivery is at least once. A successful call followed by a crash before
+deletion can repeat the Google operation. Retries do not issue another entitlement.
+Monitor failed operations, missing credentials, queue depth and the oldest pending purchase.
+Resolve errors before Play's acknowledgement deadline, which may precede the local retry cutoff.
+Workers remove completed jobs and log and discard jobs older than 72 hours on their next lease.
+Drain pending jobs before disabling workers. Stop HTTP traffic, await the worker's `close()`,
+then close storage connections.

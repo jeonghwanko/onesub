@@ -48,7 +48,7 @@ createOneSubMiddleware(config)
       │
       │── Subscriptions:
       ├── POST /onesub/validate           → zod → provider.validate → subscriptionStore.save
-      │                                     (Google: acknowledgeGoogleSubscription fire-and-forget)
+      │                                     (Google: subscription acknowledgement, optionally queued)
       ├── GET  /onesub/status             → subscriptionStore.getByUserId
       │                                     → active = (active|grace_period) && expiresAt > now
       ├── POST /onesub/webhook/apple      → JWS verify → decode → mapAppleNotificationStatus
@@ -69,9 +69,9 @@ createOneSubMiddleware(config)
       │                                     → PRICE_CHANGE_CONFIRMED: onPriceChangeConfirmed hook
       │
       │── One-time Purchases:
-      ├── POST /onesub/purchase/validate  → zod → provider.validate → purchaseStore.save
-      │                                     (Google consumable: consumeGoogleProductReceipt fire-and-forget)
-      │                                     (Google non-consumable: acknowledgeGoogleProduct fire-and-forget)
+      ├── POST /onesub/purchase/validate  → zod → purchase service → purchaseStore.savePurchase
+      │                                     (Google consumable: consumption, optionally queued)
+      │                                     (Google non-consumable: acknowledgement, optionally queued)
       ├── GET  /onesub/purchase/status    → getPurchasesForProduct (with ?productId)
       │                                     else getPurchasesByUserId → { purchases }
       │
@@ -235,7 +235,8 @@ in `savePurchase` and `reassignPurchase`, and throws the same typed conflict (`c
     ON onesub_purchases (user_id, product_id)
     WHERE type = 'non_consumable';
   ```
-- Redis claims `onesub:purchase:nc:<userId>:<productId>` with `SET NX`.
+- Redis checks the observed claim and writes `onesub:purchase:nc:<userId>:<productId>`
+  with the purchase and indexes in one Lua script.
 - The in-memory store checks before it writes.
 
 The purchase route's up-front owned check is a fast path. When a write still loses the race, the route
@@ -427,3 +428,19 @@ Hooks let the host plug analytics / business logic into webhook lifecycle withou
 |------|------|---------|
 | `apple.consumptionInfoProvider(ctx)` | `CONSUMPTION_REQUEST` notification + apple credentials present | Return `AppleConsumptionRequest` body; webhook PUTs it to Apple's `/inApps/v1/transactions/consumption/{txId}`. Without it, Apple has no usage signal and tends to grant the refund. |
 | `google.onPriceChangeConfirmed(ctx)` | `SUBSCRIPTION_PRICE_CHANGE_CONFIRMED` (8) RTDN | Notify analytics / send in-app notification; new price applies on next renewal. For the actual new price, host calls `subscriptionsv2.get` directly. |
+
+## Receipt validation services
+
+HTTP routes parse inputs and map service errors to the existing response envelopes.
+The subscription service reconciles provider snapshots with stored refunds and grace periods.
+The purchase service checks app configuration before restoring a stored product. A process-local
+lock serializes competing non-consumable requests for the same user and product before the
+ownership lookup. All purchase types take a separate transaction lock after verification.
+Across nodes, the built-in stores signal duplicate writes from
+the atomic insert so that only the winner reports `new`. A host granting consumable inventory
+should also deduplicate by transaction ID, including when recovering a lost response.
+
+With [durable Google operations](DEPLOYMENT.md#google-acknowledgement-recovery), the service
+passes job data to storage with the write. PostgreSQL uses one statement and Redis uses one
+Lua script. The worker resolves credentials from the current app registry and checks the
+recorded package name before sending a request.

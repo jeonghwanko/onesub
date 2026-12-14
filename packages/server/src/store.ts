@@ -1,3 +1,15 @@
+import type { GoogleOutbox, GoogleJob } from './services/acknowledgement.js';
+
+/** Admission failures must not trigger less restrictive fallback writes. */
+export class StoreBusyError extends Error {}
+
+export interface PurchaseWrite {
+  /** Invoked if this user's transaction had already been registered. */
+  onDuplicate?: () => void;
+  /** Outbox stores enqueue only on a fresh insert, atomically with it. */
+  job?: GoogleJob;
+}
+
 import { isStaleSnapshot } from './lifecycle.js';
 import type { SubscriptionInfo, PurchaseInfo, SubscriptionStatus, Platform } from '@onesub/shared';
 import {
@@ -95,6 +107,7 @@ export interface NonConsumablePurchaseAggregate {
  * by passing `store` in OneSubServerConfig.
  */
 export interface SubscriptionStore {
+  readonly googleOutbox?: GoogleOutbox;
   /**
    * Upsert by `originalTransactionId`. Must not overwrite a stored record whose
    * `stateAsOf` is newer than `sub.stateAsOf` (see lifecycle.ts), and must make
@@ -102,7 +115,7 @@ export interface SubscriptionStore {
    * processed at once would otherwise both pass and the older could land last.
    * A write without `stateAsOf`, or onto a record without one, always applies.
    */
-  save(sub: SubscriptionInfo): Promise<void>;
+  save(sub: SubscriptionInfo, job?: GoogleJob): Promise<void>;
   /**
    * Returns the most recent subscription for the user, or null if none exist.
    * Use this for legacy single-product checks (`/onesub/status`); for
@@ -110,6 +123,10 @@ export interface SubscriptionStore {
    */
   getByUserId(userId: string): Promise<SubscriptionInfo | null>;
   getByTransactionId(txId: string): Promise<SubscriptionInfo | null>;
+  /** Optional status-only projection. Preserve newest, potential grants and all replacement links. */
+  getStatusCandidates?(userId: string): Promise<SubscriptionInfo[]>;
+  /** Atomic timestamp-guarded update. False delegates to the usual read/merge/save path. */
+  tryUpdateGoogleStatus?(txId: string, status: SubscriptionStatus, at: string): Promise<boolean>;
   /**
    * Returns every subscription record in the store. Used by metrics
    * aggregation. Hosts shouldn't expose this through unauthenticated routes —
@@ -261,13 +278,14 @@ export class InMemorySubscriptionStore implements SubscriptionStore {
  * Pluggable purchase store interface for consumables and non-consumables.
  */
 export interface PurchaseStore {
+  readonly googleOutbox?: GoogleOutbox;
   /**
    * Record a purchase. Idempotent for the same transactionId and user. Throws
    * `purchaseConflict(...)` — `TRANSACTION_BELONGS_TO_OTHER_USER` when the
    * transactionId is another user's, `NON_CONSUMABLE_ALREADY_OWNED` when the
    * user already holds this non-consumable under a different transactionId.
    */
-  savePurchase(purchase: PurchaseInfo): Promise<void>;
+  savePurchase(purchase: PurchaseInfo, options?: PurchaseWrite): Promise<void>;
   /**
    * Every purchase for the user, most-recent-first (by `purchasedAt`).
    *
@@ -373,10 +391,11 @@ export class InMemoryPurchaseStore implements PurchaseStore {
   private readonly byTransactionId = new Map<string, PurchaseInfo>();
   private readonly byUserId = new Map<string, PurchaseInfo[]>();
 
-  async savePurchase(purchase: PurchaseInfo): Promise<void> {
+  async savePurchase(purchase: PurchaseInfo, options?: PurchaseWrite): Promise<void> {
     const existing = this.byTransactionId.get(purchase.transactionId);
     if (existing) {
       if (existing.userId !== purchase.userId) throw purchaseConflict('TRANSACTION_BELONGS_TO_OTHER_USER');
+      options?.onDuplicate?.();
       return; // same user — idempotent
     }
     const list = this.byUserId.get(purchase.userId) ?? [];

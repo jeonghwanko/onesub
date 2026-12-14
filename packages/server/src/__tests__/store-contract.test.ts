@@ -24,6 +24,7 @@ describeStoreContract({
 let redis: Redis | undefined;
 describeStoreContract({
   name: 'redis (ioredis-mock)',
+  durable: true,
   async setup() {
     redis = new IORedisMock() as unknown as Redis;
   },

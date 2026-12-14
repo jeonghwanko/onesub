@@ -52,21 +52,32 @@ This trims the bloat threshold from the default 20% to 5%, which keeps
 
 ## Connection pool
 
-`PostgresSubscriptionStore` opens a pool with `max: 10` by default. For a
-fleet of ~4 web nodes serving ~100 req/s each, raise to `max: 25` and
-configure pgBouncer in transaction mode:
+The standalone server shares one lazy pool between subscription and purchase
+stores. For middleware, pass the same `PostgresPool` instance to both stores.
+Passing a connection string still creates an independent pool per store.
 
 ```js
-new Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: 25,
-  idleTimeoutMillis: 30_000,
+import { PostgresPool, PostgresSubscriptionStore, PostgresPurchaseStore } from '@onesub/server';
+
+const pool = new PostgresPool(process.env.DATABASE_URL, {
+  max: 4,
+  maxWaiting: 128,
+  connectionTimeoutMillis: 5000,
 });
+const store = new PostgresSubscriptionStore(pool);
+const purchaseStore = new PostgresPurchaseStore(pool);
+await Promise.all([store.initSchema(), purchaseStore.initSchema()]);
+// On shutdown, drain HTTP and job workers first, then await pool.close().
 ```
 
-If you need a custom pool (auth proxy, statement timeout, SSL), bring your
-own `pg.Pool` and wrap the store — the constructor accepts a
-`connectionString` today; if you need pool injection, open an issue.
+The example shows defaults. All options take positive integers. Budget connections
+across processes, replicas and independent pools. Each injected pool is owned by
+its creator. Calling either store's `close()` leaves that pool open.
+The acquisition timeout includes new connections and queue waits. The optional
+`statementTimeoutMillis` sets a server-side statement timeout for compatible
+PostgreSQL endpoints. Leave it unset on proxies that disallow startup parameters.
+When the queue fills, new queries reject through the existing store error path.
+Treat a failed lookup as unknown. Retry with backoff and preserve transaction IDs.
 
 ## Read replicas
 
@@ -101,3 +112,32 @@ delivers RTDN on every state change). For users without a recent webhook,
 trigger a forced refresh by calling `fetchAppleSubscriptionStatus()` /
 the Google purchases API once per active subscriber during the migration
 window.
+
+## Concurrent subscription reads
+
+Within a single store instance, concurrent `getAllByUserId`, `getStatusCandidates`
+and `getByTransactionId` calls are grouped separately by lookup key. Each batch
+contains at most 64 requests. Overlapping status queries use a 1 ms batching
+timer. Isolated reads flush on the next event-loop turn. Results stay ordered
+by latest update within a user and each caller receives independent objects.
+There is no cross-request result cache. This also reduces lookup queries when
+Google webhooks arrive together. See [benchmarking](../bench/README.md#real-store-checks)
+for pool and query timing.
+
+Singleton lookups use equality. Multi-key reads use a parameterized array.
+Status reads retain the newest row, potential grants and replacement links before
+converting rows. SQL still returns the complete history. Expiry and grace are
+evaluated by the same shared rule as other stores.
+
+For timestamped Google status notifications without a live Play re-fetch,
+PostgreSQL can update only status and event time in one guarded statement.
+Missing or older events, legacy schemas, revocations, price hooks and live
+provider reads retain the reconciliation path. Other stores can omit both
+optional methods and continue using the full read and save flow.
+
+## Google Play outbox
+
+Both stores' `initSchema()` methods create `onesub_google_jobs`. The indexed
+`available_at` column controls retries. A data-modifying CTE inserts a job from
+the rows returned by the grant statement. Workers lease one due job using
+`FOR UPDATE SKIP LOCKED` on the primary. See [operations](DEPLOYMENT.md#google-acknowledgement-recovery).

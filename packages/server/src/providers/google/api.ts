@@ -62,148 +62,69 @@ export async function fetchProductPurchase(
   return resp.json() as Promise<GoogleProductPurchase>;
 }
 
-/**
- * Acknowledge a Google Play subscription purchase.
- * Google auto-refunds purchases that are not acknowledged within 3 days.
- *
- * Idempotent on Google's side: a no-op when the purchase has already been
- * acknowledged. Fire-and-forget — entitlement was already granted, so failures
- * are logged but not surfaced to the caller (operations should monitor logs).
- */
+// The outbox needs a definitive result. Keep the public helpers non-throwing
+// for callers that have already granted the entitlement.
+export async function performGoogleAction(
+  operation: 'subscription' | 'product' | 'consume',
+  purchaseToken: string,
+  productId: string,
+  config: GoogleConfig,
+): Promise<boolean> {
+  if (config.mockMode || !config.serviceAccountKey || !config.packageName) return false;
+  const consume = operation === 'consume';
+  const resource = operation === 'subscription' ? 'subscriptions' : 'products';
+  const url =
+    'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/' +
+    encodeURIComponent(config.packageName) + '/purchases/' + resource + '/' +
+    encodeURIComponent(productId) + '/tokens/' + encodeURIComponent(purchaseToken) +
+    (consume ? ':consume' : ':acknowledge');
+
+  try {
+    const accessToken = await getCachedAccessToken(config.serviceAccountKey);
+    const resp = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + accessToken,
+        ...(!consume && { 'Content-Type': 'application/json' }),
+      },
+      ...(!consume && { body: '{}' }),
+    });
+    if (resp.ok) return true;
+    await resp.body?.cancel();
+    // A worker can die between Play consuming a token and removing the
+    // job. Verify that state before considering a rejected retry complete.
+    if (consume && (resp.status === 400 || resp.status === 409)) {
+      const product = await fetchProductPurchase(config.packageName, productId, purchaseToken, accessToken);
+      if (product.consumptionState === 1) return true;
+    }
+    log.warn('[onesub/google] Play operation failed — auto-refund risk', { kind: operation, productId, httpStatus: resp.status });
+  } catch {
+    // Transport errors may contain the complete URL, including the token.
+    log.warn('[onesub/google] Play operation unavailable — auto-refund risk', { kind: operation, productId });
+  }
+  return false;
+}
+
 export async function acknowledgeGoogleSubscription(
   purchaseToken: string,
   productId: string,
   config: GoogleConfig,
 ): Promise<void> {
-  if (config.mockMode) return;
-  if (!config.serviceAccountKey) return;
-  if (!config.packageName) return;
-
-  let accessToken: string;
-  try {
-    accessToken = await getCachedAccessToken(config.serviceAccountKey);
-  } catch (err) {
-    log.warn('[onesub/google] Could not get access token for subscription ack', { productId, err });
-    return;
-  }
-
-  const url =
-    `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/` +
-    `${encodeURIComponent(config.packageName)}/purchases/subscriptions/` +
-    `${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:acknowledge`;
-
-  try {
-    const resp = await fetchWithTimeout(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-
-    if (!resp.ok) {
-      const body = await resp.text();
-      log.warn('[onesub/google] Subscription acknowledge API error — auto-refund risk', {
-        httpStatus: resp.status,
-        productId,
-        responseBody: body,
-      });
-    }
-  } catch (err) {
-    log.warn('[onesub/google] Subscription acknowledge network error — auto-refund risk', { productId, err });
-  }
+  await performGoogleAction('subscription', purchaseToken, productId, config);
 }
 
-/**
- * Acknowledge a Google Play one-time product purchase (non-consumable).
- * Consumables do not need this — :consume implicitly acknowledges.
- *
- * Same fire-and-forget semantics as acknowledgeGoogleSubscription.
- */
 export async function acknowledgeGoogleProduct(
   purchaseToken: string,
   productId: string,
   config: GoogleConfig,
 ): Promise<void> {
-  if (config.mockMode) return;
-  if (!config.serviceAccountKey) return;
-  if (!config.packageName) return;
-
-  let accessToken: string;
-  try {
-    accessToken = await getCachedAccessToken(config.serviceAccountKey);
-  } catch (err) {
-    log.warn('[onesub/google] Could not get access token for product ack', { productId, err });
-    return;
-  }
-
-  const url =
-    `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/` +
-    `${encodeURIComponent(config.packageName)}/purchases/products/` +
-    `${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:acknowledge`;
-
-  try {
-    const resp = await fetchWithTimeout(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-
-    if (!resp.ok) {
-      const body = await resp.text();
-      log.warn('[onesub/google] Product acknowledge API error — auto-refund risk', {
-        httpStatus: resp.status,
-        productId,
-        responseBody: body,
-      });
-    }
-  } catch (err) {
-    log.warn('[onesub/google] Product acknowledge network error — auto-refund risk', { productId, err });
-  }
+  await performGoogleAction('product', purchaseToken, productId, config);
 }
 
-/**
- * Consume a one-time product purchase via the Google Play Developer API.
- * Must be called for consumables after the entitlement is granted to the user.
- * Google auto-refunds unconsumed purchases after 3 days.
- *
- * This function does not throw — callers should log failures and monitor,
- * as the entitlement has already been granted.
- */
 export async function consumeGoogleProductReceipt(
   purchaseToken: string,
   productId: string,
   config: GoogleConfig,
 ): Promise<void> {
-  if (!config.serviceAccountKey) return;
-  if (!config.packageName) return;
-
-  let accessToken: string;
-  try {
-    accessToken = await getCachedAccessToken(config.serviceAccountKey);
-  } catch (err) {
-    log.warn('[onesub/google] Could not get access token for consume', { productId, err });
-    return;
-  }
-
-  const url =
-    `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/` +
-    `${encodeURIComponent(config.packageName)}/purchases/products/` +
-    `${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:consume`;
-
-  try {
-    const resp = await fetchWithTimeout(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-
-    if (!resp.ok) {
-      const body = await resp.text();
-      log.warn('[onesub/google] Consume API error — auto-refund risk', {
-        httpStatus: resp.status,
-        productId,
-        responseBody: body,
-      });
-    }
-  } catch (err) {
-    log.warn('[onesub/google] Consume network error — auto-refund risk', { productId, err });
-  }
+  await performGoogleAction('consume', purchaseToken, productId, config);
 }

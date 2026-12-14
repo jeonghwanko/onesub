@@ -1,3 +1,7 @@
+import { GoogleAcknowledgements } from './services/acknowledgement.js';
+export { GoogleAcknowledgements };
+export type { GoogleJob, GoogleOutbox } from './services/acknowledgement.js';
+export type { PurchaseWrite } from './store.js';
 import express, { Router } from 'express';
 import type { OneSubServerConfig } from '@onesub/shared';
 import { DEFAULT_PORT } from '@onesub/shared';
@@ -15,7 +19,7 @@ import { createAppleOfferRouter } from './routes/apple-offer.js';
 import { setLogger, log } from './logger.js';
 import { oneSubErrorHandler, oneSubFallbackErrorHandler } from './errors.js';
 import { assertValidConfig } from './config-check.js';
-import { PostgresSubscriptionStore, PostgresPurchaseStore } from './stores/postgres.js';
+import { PostgresPool, PostgresSubscriptionStore, PostgresPurchaseStore } from './stores/postgres.js';
 import type { CacheAdapter } from './cache.js';
 import { setDefaultCache } from './cache.js';
 import type { WebhookEventStore } from './webhook-events.js';
@@ -67,6 +71,8 @@ export interface OneSubMiddlewareConfig extends OneSubServerConfig {
    * `POST /onesub/admin/webhook-replay/:id` (requires `adminSecret`).
    */
   webhookQueue?: WebhookQueue;
+  /** Persist Google approval and consumption with the entitlement write. */
+  googleAcknowledgements?: GoogleAcknowledgements;
 }
 
 /**
@@ -133,10 +139,11 @@ export function createOneSubMiddleware(config: OneSubMiddlewareConfig): Router {
   // Parse JSON bodies for all OneSub routes (50 kb cap to prevent payload flooding)
   router.use(express.json({ limit: '50kb' }));
 
-  router.use(createValidateRouter(config, store));
+  config.googleAcknowledgements?.start(config, store.googleOutbox, purchaseStore.googleOutbox);
+  router.use(createValidateRouter(config, store, !!config.googleAcknowledgements));
   router.use(createStatusRouter(store));
   router.use(createWebhookRouter(config, store, purchaseStore, config.webhookEventStore, config.webhookQueue));
-  router.use(createPurchaseRouter(config, purchaseStore));
+  router.use(createPurchaseRouter(config, purchaseStore, !!config.googleAcknowledgements));
 
   // Admin routes — only mounted when config.adminSecret is set
   const adminRouter = createAdminRouter(config, purchaseStore, store, config.webhookQueue);
@@ -188,7 +195,8 @@ export function createOneSubServer(config: OneSubMiddlewareConfig): ReturnType<t
 // Named re-exports for consumers who want to bring their own store
 export { InMemorySubscriptionStore, InMemoryPurchaseStore } from './store.js';
 export type { SubscriptionStore, PurchaseStore } from './store.js';
-export { PostgresSubscriptionStore, PostgresPurchaseStore } from './stores/postgres.js';
+export { PostgresPool, PostgresSubscriptionStore, PostgresPurchaseStore } from './stores/postgres.js';
+export type { PostgresPoolOptions } from './stores/postgres.js';
 export {
   RedisSubscriptionStore,
   RedisPurchaseStore,
@@ -278,8 +286,9 @@ if (isMain) {
   // DATABASE_URL used to be read into `database.url`, which nothing consumes, so
   // this entrypoint kept everything in memory with a database configured. Use it.
   const dbUrl = process.env['DATABASE_URL'];
-  const store = dbUrl ? new PostgresSubscriptionStore(dbUrl) : undefined;
-  const purchaseStore = dbUrl ? new PostgresPurchaseStore(dbUrl) : undefined;
+  const pool = dbUrl ? new PostgresPool(dbUrl) : undefined;
+  const store = pool ? new PostgresSubscriptionStore(pool) : undefined;
+  const purchaseStore = pool ? new PostgresPurchaseStore(pool) : undefined;
   if (!dbUrl) log.warn('[onesub] no DATABASE_URL — state is in memory only');
 
   // No top-level await: this file is also the CommonJS bundle.

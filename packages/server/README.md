@@ -25,9 +25,11 @@ npm install @onesub/server
 
 ```ts
 import express from 'express';
-import { createOneSubMiddleware, PostgresSubscriptionStore, PostgresPurchaseStore } from '@onesub/server';
+import { createOneSubMiddleware, PostgresPool, PostgresSubscriptionStore, PostgresPurchaseStore } from '@onesub/server';
 
 const app = express();
+// Drain requests and workers before calling await pool.close() at shutdown.
+const pool = new PostgresPool(process.env.DATABASE_URL);
 
 app.use(createOneSubMiddleware({
   apple: {
@@ -41,8 +43,8 @@ app.use(createOneSubMiddleware({
   },
   google: { packageName: 'com.yourapp.id', serviceAccountKey: process.env.GOOGLE_SERVICE_ACCOUNT_KEY },
   database: { url: process.env.DATABASE_URL },
-  store:         new PostgresSubscriptionStore(process.env.DATABASE_URL),
-  purchaseStore: new PostgresPurchaseStore(process.env.DATABASE_URL),
+  store:         new PostgresSubscriptionStore(pool),
+  purchaseStore: new PostgresPurchaseStore(pool),
   // Optional:
   adminSecret: process.env.ADMIN_SECRET,   // enables admin + metrics routes
   logger: require('pino')(),               // any { info, warn, error } logger
@@ -237,6 +239,30 @@ app.use(createOneSubMiddleware({
 | `RedisPurchaseStore` | `InMemoryPurchaseStore` | Cross-node purchase ownership |
 | `RedisCacheAdapter` | `InMemoryCacheAdapter` | Shared Apple JWT / Google OAuth token cache |
 | `RedisWebhookEventStore` | `InMemoryWebhookEventStore` | Atomic `SET NX` dedup (no get→set race) |
+
+### Durable Google acknowledgement and consumption
+
+Pass a new `GoogleAcknowledgements` instance to each middleware to persist Play operations
+alongside successful writes. The default remains immediate, best-effort delivery.
+Both stores must support the outbox. Use the built-in PostgreSQL stores after applying
+the updated schema, or Redis stores with persistence enabled.
+
+```ts
+import { createOneSubMiddleware, GoogleAcknowledgements } from '@onesub/server';
+
+const googleAcknowledgements = new GoogleAcknowledgements();
+app.use(createOneSubMiddleware({ ...config, store, purchaseStore, googleAcknowledgements }));
+// On shutdown, after draining HTTP requests and before closing the stores:
+// await googleAcknowledgements.close();
+```
+
+See [deployment](../../docs/DEPLOYMENT.md#google-acknowledgement-recovery) for retries,
+retention and rollout. Existing custom stores can still use the default mode.
+For cross-process purchase deduplication, implement the optional second argument of
+`savePurchase(purchase, options)`. Call `options?.onDuplicate?.()` when the atomic
+insert finds a transaction already recorded for the same user. Reject conflicting
+owners as before. Only advertise `googleOutbox` if the store commits the optional
+job with the corresponding write, skipping duplicates and stale updates.
 
 ### Webhook queue with durable retries
 
