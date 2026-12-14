@@ -43,3 +43,45 @@ test('non-mock health and redirects stop before any write', async t => {
   await assert.rejects(smoke([sample], 0), /port/)
   await assert.rejects(smoke([sample], 65536), /port/)
 })
+
+test('reject mismatched validation, replay and stored records even when the SKU matches', async t => {
+  let change
+  let row
+  const server = createServer(async (req, res) => {
+    const reply = data => res.end(JSON.stringify(data))
+    if (req.url === '/health') return reply({ ok: true, mode: 'mock' })
+    const sub = !req.url.includes('/purchase/')
+    const field = sub ? 'subscription' : 'purchase'
+    if (req.method === 'POST') {
+      let text = ''
+      for await (const chunk of req) text += chunk
+      const body = JSON.parse(text)
+      if (body.receipt.startsWith('MOCK_NETWORK_ERROR_')) {
+        res.statusCode = 503
+        return reply({ errorCode: 'PROVIDER_UNAVAILABLE' })
+      }
+      const stage = row?.userId === body.userId ? 'replay' : 'first'
+      row = { ...body, transactionId: 'purchase', originalTransactionId: 'subscription' }
+      return reply({ valid: true, [field]: { ...row, ...change[stage] } })
+    }
+    const empty = req.url.endsWith('-other')
+    const stored = { ...row, ...change.saved }
+    return reply(sub ? { active: !empty, subscription: empty ? null : stored }
+      : { purchases: empty ? [] : [stored] })
+  })
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  for (const product of second.products) {
+    const run = () => smoke([{ ...second, products: [product] }], server.address().port)
+    change = {}
+    await run()
+    for (const stage of ['first', 'replay', 'saved']) {
+      change = { [stage]: { userId: 'different' } }
+      await assert.rejects(run(), /owner/)
+      change = { [stage]: { platform: 'apple' } }
+      await assert.rejects(run(), /platform/)
+    }
+    change = { saved: { transactionId: 'different', originalTransactionId: 'different' } }
+    await assert.rejects(run(), /transaction ID/)
+  }
+})

@@ -6,6 +6,9 @@
 
 ## 다른 레포에서 시작하기
 
+외부에서 앱 저장소를 공유받았다면 [기본 셋업 접수 양식](REPOSITORY-ONBOARDING-PLAYBOOK.md)으로
+대상 앱과 변경 권한부터 확인한다.
+
 검토한 OneSub 커밋에서 [onesub-preflight 폴더](../skills/onesub-preflight/SKILL.md)를
 하위 파일과 함께 개인 스킬 경로 `~/.codex/skills/onesub-preflight`에 한 번 복사한다.
 같은 이름이 있다면 버전을 비교하고 기존 설치를 보존한다. 새 세션에서 대상 앱 레포를 열고 아래처럼 요청한다.
@@ -92,7 +95,8 @@ node skills/onesub-preflight/scripts/preflight.mjs --mock-port 4100 skills/onesu
 ```
 
 예제 대신 앱 계획으로 재실행한다. 검사기는 127.0.0.1의 `/health`에서 모의 모드를 확인한 뒤
-합성 영수증을 전송한다. 같은 영수증 재전송, 저장된 결과 조회, 다른 사용자에게 발생한
+합성 영수증을 전송한다. 최초 검증, 같은 영수증 재전송, 저장된 결과 조회에서 사용자와 플랫폼,
+거래 ID 및 상품을 대조한다. 별도 합성 사용자에게 발생한
 스토어 장애(503)와 미지급을 확인한다. 장애 로그는 이 사례에서 의도한 결과다.
 Apple 모의 구독은 고정 상품 ID를 반환한다. 종료 시 자신이 시작한 프로세스만 Ctrl+C로 닫는다.
 

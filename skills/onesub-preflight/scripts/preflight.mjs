@@ -80,22 +80,24 @@ export async function smoke(plans, port) {
         }, 503)
         assert(failed.errorCode === 'PROVIDER_UNAVAILABLE', 'Unexpected outage response')
         const other = await status(userId + '-other')
+        assert(first.valid === true && replay.valid === true, 'Purchase or replay rejected')
         if (sub) {
-          assert(first.valid === true && replay.valid === true && saved.active === true, 'Inactive mock subscription')
-          const original = first.subscription?.originalTransactionId
-          assert(original && original === replay.subscription?.originalTransactionId &&
-            original === saved.subscription?.originalTransactionId, 'Unstable subscription ID')
-          // The Apple mock returns a synthetic SKU regardless of the request.
-          const sku = platform === 'apple' ? 'mock_subscription' : product.id
-          assert(saved.subscription?.productId === sku, 'Wrong subscription')
-          assert(!other.active && other.subscription === null, 'Unexpected subscription')
+          assert(saved.active === true, 'Inactive mock subscription')
+          assert(other.active === false && other.subscription === null, 'Unexpected subscription')
         } else {
-          assert(first.valid === true && replay.valid === true, 'Purchase or replay rejected')
-          assert(first.purchase?.transactionId && first.purchase.transactionId === replay.purchase?.transactionId,
-            'Unstable transaction ID')
-          assert(saved.purchases?.length === 1 && saved.purchases[0].productId === product.id &&
-            saved.purchases[0].type === product.type, 'Unexpected purchase history')
-          assert(other.purchases?.length === 0, 'Unexpected purchase')
+          assert(Array.isArray(saved.purchases) && saved.purchases.length === 1, 'Unexpected purchase history')
+          assert(Array.isArray(other.purchases) && other.purchases.length === 0, 'Unexpected purchase')
+        }
+        const field = sub ? 'subscription' : 'purchase'
+        const key = sub ? 'originalTransactionId' : 'transactionId'
+        const transaction = first[field]?.[key]
+        assert(typeof transaction === 'string' && transaction.trim(), 'Missing transaction ID')
+        // Apple mock subscriptions always use a synthetic SKU.
+        const sku = sub && platform === 'apple' ? 'mock_subscription' : product.id
+        for (const row of [first[field], replay[field], sub ? saved.subscription : saved.purchases[0]]) {
+          assert(row?.userId === userId && row.platform === platform, 'Wrong owner or platform')
+          assert(row[key] === transaction, 'Unstable transaction ID')
+          assert(row.productId === sku && (sub || row.type === product.type), 'Wrong product')
         }
         console.log('PASS mock plan', i + 1, platform, 'product', j + 1)
       }
@@ -117,6 +119,7 @@ async function main(args) {
   }
   validate(plans)
   console.log('PASS plan checks:', plans.length, 'plan(s)')
+  if (plans.length === 1) console.log('NOT RUN: cross-app collision checks')
   if (mock) await smoke(plans, port)
   else console.log('NOT RUN: mock HTTP')
   console.log('NOT RUN: host authorization, sandbox, production. No release approval.')
