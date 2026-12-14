@@ -1,0 +1,14 @@
+{
+  "appId": "example-orbit",
+  "namespace": "orbit",
+  "stores": {
+    "apple": "com.example.orbit",
+    "google": "com.example.orbit"
+  },
+  "checkoutEnabled": false,
+  "products": [
+    { "id": "orbit_monthly", "type": "subscription", "grant": "premium" },
+    { "id": "orbit_no_ads", "type": "non_consumable", "grant": "no_ads" },
+    { "id": "orbit_coins", "type": "consumable", "grant": "coins_100" }
+  ]
+}

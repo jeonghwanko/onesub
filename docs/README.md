@@ -25,6 +25,8 @@ product overview and quick start; package directories contain package-specific A
 | [`UNITY-PRO.md`](UNITY-PRO.md) | Public Unity Core versus private Unity Pro responsibilities |
 | [`UNITY-INTEGRATION.md`](UNITY-INTEGRATION.md) | Install and integrate Unity Core, purchases, restore, events, and entitlements |
 | [`GODOT-INTEGRATION.md`](GODOT-INTEGRATION.md) | Integrate the Godot addon with an existing billing plugin, restore, and entitlements |
+| [`REPOSITORY-ONBOARDING-PLAYBOOK.md`](REPOSITORY-ONBOARDING-PLAYBOOK.md) | Intake form, access scope, local setup, and handoff for a shared app repository (Korean) |
+| [`INTEGRATION-PLAYBOOK.md`](INTEGRATION-PLAYBOOK.md) | Multi-app rollout checklist (Korean) and [OneSub preflight skill](../skills/onesub-preflight/SKILL.md) for offline checks and local mock purchases |
 | [`AI-WORKFLOW.md`](AI-WORKFLOW.md) | Copy-ready Codex/Claude prompts, local simulation, and store-product safety |
 | [`LOCAL-DEVELOPMENT.md`](LOCAL-DEVELOPMENT.md) | Clean clone, baseline checks, mock server, dashboard, and Unity setup |
 | [`TESTING.md`](TESTING.md) | Vitest, mock receipts, MCP lifecycle tests, real E2E, dashboard, and Unity checks |

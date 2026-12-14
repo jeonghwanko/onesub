@@ -1,0 +1,4 @@
+interface:
+  display_name: "OneSub Preflight"
+  short_description: "Check app isolation and mock OneSub purchases"
+  default_prompt: "Use $onesub-preflight to review this app before connecting OneSub and report unverified steps."
