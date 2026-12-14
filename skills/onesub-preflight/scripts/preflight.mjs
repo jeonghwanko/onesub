@@ -64,13 +64,16 @@ export async function smoke(plans, port) {
   assert(health?.ok === true && health.mode === 'mock', 'Expected mock mode from a fresh onesub dev server')
   const run = randomUUID()
   for (const [i, plan] of plans.entries()) {
-    for (const platform of Object.keys(plan.stores)) {
+    for (const platform of ['apple', 'google']) {
+      if (!Object.hasOwn(plan.stores, platform)) continue
       for (const [j, product] of plan.products.entries()) {
-        const userId = plan.namespace + ':' + run + '-' + platform + '-' + j
+        // Plan values select cases offline. Never send app identifiers to the listener.
+        const userId = 'mock' + i + ':' + run + '-' + platform + '-' + j
+        const productId = 'mock_product_' + i + '_' + j
         const sub = product.type === 'subscription'
         const prefix = sub ? '/onesub' : '/onesub/purchase'
-        const body = { platform, productId: product.id, userId, receipt: 'MOCK_VALID_' + userId }
-        if (!sub) body.type = product.type
+        const body = { platform, productId, userId, receipt: 'MOCK_VALID_' + userId }
+        if (!sub) body.type = product.type === 'consumable' ? 'consumable' : 'non_consumable'
         const status = user => call(prefix + '/status?userId=' + encodeURIComponent(user))
         const first = await call(prefix + '/validate', body)
         const replay = await call(prefix + '/validate', body)
@@ -93,7 +96,7 @@ export async function smoke(plans, port) {
         const transaction = first[field]?.[key]
         assert(typeof transaction === 'string' && transaction.trim(), 'Missing transaction ID')
         // Apple mock subscriptions always use a synthetic SKU.
-        const sku = sub && platform === 'apple' ? 'mock_subscription' : product.id
+        const sku = sub && platform === 'apple' ? 'mock_subscription' : productId
         for (const row of [first[field], replay[field], sub ? saved.subscription : saved.purchases[0]]) {
           assert(row?.userId === userId && row.platform === platform, 'Wrong owner or platform')
           assert(row[key] === transaction, 'Unstable transaction ID')

@@ -29,7 +29,8 @@ full sequence and handoff template. The steps below also work offline.
 3. **Exercise local behavior.** For a freshly started, isolated OneSub CLI dev server, run
    `node <skill-dir>/scripts/preflight.mjs --mock-port <port> <plan.json>`.
    Confirm who started it and that it uses only in-memory stores. Never guess a port or target a
-   forwarded endpoint. This writes synthetic records to loopback. Stop only processes you started.
+   forwarded endpoint. Only synthetic IDs and receipts go to loopback. The plan selects platforms
+   and product types. Check real SKU mappings separately. Stop only processes you started.
    Without a known mock, report NOT RUN and continue the review. The Apple mock uses a fixed
    subscription SKU. The smoke test bypasses the host adapter and cannot prove store configuration.
 4. **Review host tests.** Verify checkout defaults off and disabling it preserves existing access
