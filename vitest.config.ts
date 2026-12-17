@@ -23,6 +23,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // Keeps test servers on 127.0.0.1; see the comment there.
+    setupFiles: [fileURLToPath(new URL('./vitest.setup.ts', import.meta.url))],
     // Unbounded fork startup can starve the jsdom SDK worker on Windows and
     // produce a false 60s "worker failed to respond" error before tests run.
     maxWorkers: 4,
