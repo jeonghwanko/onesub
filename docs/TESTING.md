@@ -391,6 +391,7 @@ behavior warrants it; the unified pull-request workflow itself is intentionally 
 | `npm run size` fails with a missing file | You did not build `@onesub/server` first |
 | `npm run size` fails on the budget | Shrink the addition, or raise the ceiling in `.size-limit.cjs` with a dated justification |
 | CI red but the whole root build is green locally | The separate `dashboard` job — run the four dashboard commands |
+| `test-server-address.test.ts` fails | `vitest.setup.ts` no longer binds test servers to 127.0.0.1, so macOS runs can fail at random |
 | `docs:check` fails after a rename | A document still cites the old path; update the owning document or link |
 
 ## Adding Tests
