@@ -1,5 +1,12 @@
 # @onesub/cli
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [2f5893a]
+  - @onesub/server@0.29.1
+
 ## 0.3.0
 
 ### Minor Changes
