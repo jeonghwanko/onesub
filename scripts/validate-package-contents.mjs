@@ -85,7 +85,7 @@ for (const workspace of rootManifest.workspaces) {
   const missingEntryPoints = [...declaredEntryPoints(manifest)].filter((path) => !files.has(path));
 
   if (manifest.name === '@onesub/cli') {
-    for (const name of ['cli.mjs', 'example.json', 'bridge.mjs', 'ledger.mjs', 'play.mjs',
+    for (const name of ['cli.mjs', 'example.json', 'bridge.mjs', 'ledger.mjs', 'play.mjs', 'setup.mjs',
       'android/settings.gradle', 'android/build.gradle', 'android/gradle.properties',
       'android/src/main/AndroidManifest.xml', 'android/src/main/res/xml/network.xml',
       'android/src/main/java/org/onesub/lab/Lab.java']) {

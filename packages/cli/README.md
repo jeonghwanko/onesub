@@ -49,6 +49,15 @@ onesub --help             Show help
 
 ## Android Billing Lab
 
+For an existing QA app, verify a local Google service account without touching a device:
+
+```sh
+npx @onesub/cli qa play --package org.example.app.qa --key /private/play.json --check
+```
+
+With a registered license tester, replace `--check` with `--license-tester` to configure grants,
+build, install and pair. Keep the key outside your project. Never approve a real payment method.
+
 Build a separate debug app without adding billing code to your game. Start with the bundled mock profile.
 
 ```sh

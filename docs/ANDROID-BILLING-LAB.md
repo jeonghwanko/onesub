@@ -5,7 +5,40 @@ No signing key, product registration, production tenant or cloud service is need
 The APK contains a debug-only UI and a profile fingerprint. Your computer holds the catalog and
 does the verification. A successful test here does not certify your game's inventory or release binary.
 
-## First run
+## Quick start with a Play service account
+
+Use the CLI version that lists `qa play` in `qa --help`. In a private directory, give the
+CLI the QA application ID from Play Console and the absolute path to a local Google service
+account JSON file. The same key may cover several apps. Never paste its contents into chat,
+put it inside a project or give it to the APK. You can also set `GOOGLE_APPLICATION_CREDENTIALS`
+and `ONESUB_QA_PLAY_PACKAGE` instead of repeating the two options.
+
+```sh
+npx @onesub/cli qa play --package org.example.app.qa --key /private/play.json --check
+npx @onesub/cli qa play --package org.example.app.qa --key /private/play.json --license-tester
+```
+
+The first command needs Node and network access only. It checks active products, base plans,
+refund read access and any existing Play profile. It cannot check the selected Play account,
+payment method or regional eligibility. Use a principal limited to the QA package with catalog
+and order read access. This command never creates, activates or refunds a product.
+
+The second command uses the Android prerequisites below. Run it only after registering a license
+tester. For each one-time item enter e.g. `consumable 150`, `durable 4` or `skip`. Google
+does not define your game's reward. A single active subscription plan is picked automatically.
+The CLI saves only the public catalog and grants. Without either flag it stops after setup.
+With `--license-tester` it selects one authorized USB device or uses `ANDROID_SERIAL`,
+builds and installs if absent, opens Billing Lab and starts pairing. Existing apps are never
+uninstalled. The service key stays on the PC. The short-lived token is held in memory.
+
+**Play response 4 (item unavailable).** A price in the app does not prove checkout eligibility.
+Verify the tester, package ID, product status, region and base plan. On a multi-account device
+Google can use the account that downloaded the app or the first account for a USB installation.
+Use a dedicated device or a separately signed internal test build installed with the tester account.
+The bundled build command produces a debug APK only. Never remove other accounts or enable production
+products to work around this error. See [Google Play testing](https://developer.android.com/google/play/billing/test).
+
+## First mock run and Android prerequisites
 
 Use Node 20.10+ and npm, JDK 17 or 21, Gradle 8.11.1, Android SDK platform 36, Build Tools
 36.0.0 and platform-tools. Set `JAVA_HOME`, `GRADLE_HOME` (the distribution root) and
