@@ -5,8 +5,8 @@ rules and package ownership, read [`../AGENTS.md`](../AGENTS.md) first.
 
 ## Prerequisites
 
-- Node.js 22.12 or newer. CI uses Node.js 22, so Node 22 is the closest local match. The published
-  packages still support Node.js 20 or newer.
+- Node.js 22.19 or newer. CI uses Node.js 22, so Node 22 is the closest local match. Published
+  packages declare their own, lower minimum (Node.js 20).
 - Corepack and npm with lockfile support (`corepack npm ci`).
 - Git.
 - Docker, only for the PostgreSQL example or dashboard image.
