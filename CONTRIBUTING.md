@@ -18,7 +18,7 @@ npm run package:check # dry-pack public workspaces; reject tests, credentials, a
 npm run docs:check    # links, workspace/tool/CLI coverage, and server route parity vs the OpenAPI spec
 ```
 
-Node 20.17+ is required (uses `node:crypto.X509Certificate` and the pinned npm 11 toolchain). CI runs Node 22.
+Node 22.12+ is required to work on this repository (Vitest 5 needs it). CI runs Node 22. The published packages still support Node 20+.
 
 Two things to know before your first edit:
 
