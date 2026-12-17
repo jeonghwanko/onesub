@@ -146,6 +146,31 @@ jobs:
         # this compatibility job deterministic without reducing test coverage.
         run: corepack npm test -- packages/sdk/src/__tests__ --maxWorkers=2
 
+  # Every other job runs Node 22, which can require() ES modules, so a CJS
+  # bundle that is broken on older Node 20 releases passes there.
+  server-min-node:
+    name: Server entry points (Node 20.0.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+      - name: Install dependencies
+        run: corepack npm ci
+      - name: Build shared and server
+        run: corepack npm run build -w @onesub/shared && corepack npm run build -w @onesub/server
+      # A CommonJS and an ES module host must both accept the published types.
+      - name: Type-check consumers
+        run: corepack npm run type-check:consumers -w @onesub/server
+      # The build needs Node 22; only the built package has to run on Node 20.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20.0.0'
+      - name: Load the server with require() and import
+        run: node scripts/check-server-entry-points.mjs
+
   docs:
     runs-on: ubuntu-latest
     steps:
@@ -187,7 +212,7 @@ jobs:
   # the Changesets version PR or publish versions from a merged one.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [ci, dashboard, docker-dashboard, sdk-peer, docs, codeql]
+    needs: [ci, dashboard, docker-dashboard, sdk-peer, server-min-node, docs, codeql]
     runs-on: ubuntu-latest
     concurrency:
       group: release-${{ github.ref }}
