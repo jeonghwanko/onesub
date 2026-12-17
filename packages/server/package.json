@@ -93,7 +93,7 @@
     "ioredis-mock": "^8.9.0",
     "pg": "^8.23.0",
     "size-limit": "^14.1.0",
-    "tsup": "^8.3.5",
+    "tsup": "^9.0.0",
     "typescript": "^5.7.0"
   },
   "engines": {

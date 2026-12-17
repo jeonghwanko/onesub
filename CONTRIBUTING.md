@@ -18,7 +18,7 @@ npm run package:check # dry-pack public workspaces; reject tests, credentials, a
 npm run docs:check    # links, workspace/tool/CLI coverage, and server route parity vs the OpenAPI spec
 ```
 
-Node 20.17+ is required (uses `node:crypto.X509Certificate` and the pinned npm 11 toolchain). CI runs Node 22.
+Node 22.19+ is required to work on this repository (the build and test tools need it). CI runs Node 22. Published packages declare their own, lower minimum (Node 20).
 
 Two things to know before your first edit:
 
