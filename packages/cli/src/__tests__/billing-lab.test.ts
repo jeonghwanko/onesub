@@ -9,7 +9,14 @@ const base = '../../templates/billing-lab/';
 const { validate, openLedger, hash } = await import(base + 'ledger.mjs');
 const { bridge } = await import(base + 'bridge.mjs');
 const { verify, play, remote } = await import(base + 'play.mjs');
-const config = JSON.parse(readFileSync(new URL('../../templates/billing-lab/example.json',import.meta.url),'utf8'));
+const config = {
+  applicationId:'org.example.fixture.qa',mode:'mock',
+  products:[
+    {id:'energy',type:'consumable',amount:150},
+    {id:'storage',type:'non_consumable',amount:4},
+    {id:'premium',type:'subscription',basePlan:'monthly'},
+  ],
+};
 const [energy,storage,sub] = config.products;
 const folders: string[] = [];
 function file() {
@@ -23,6 +30,8 @@ afterEach(() => {
 
 describe('Billing Lab', () => {
   it('validates the shipped profile and rejects production, injected build args and ambiguous grants', () => {
+    const example = JSON.parse(readFileSync(new URL('../../templates/billing-lab/example.json',import.meta.url),'utf8'));
+    expect(validate(example).mode).toBe('mock');
     expect(validate(config)).toEqual(config);
     for (const override of [{applicationId:'com.example.app'}, {applicationId:'x.y.qa --init-script'},
       {mode:'live'}, {url:'https://example.org'}, {products:[energy,energy]},
@@ -69,7 +78,10 @@ describe('Billing Lab', () => {
     ledger.grant(energy,'order');
     ledger.grant(sub,'plan',Date.now()+60000);
     let active = true;
-    const provider = play(config,ledger,crypto.randomUUID(),async (url:string) => {
+    expect(() => play(config,ledger,crypto.randomUUID(),'org.example.other.qa')).toThrow();
+    expect(() => play(config,ledger,crypto.randomUUID(),undefined)).toThrow();
+    const provider = play(config,ledger,crypto.randomUUID(),'org.example.fixture.qa',async (url:string) => {
+      expect(url.startsWith('https://androidpublisher.googleapis.com/androidpublisher/v3/applications/org.example.fixture.qa/purchases/')).toBe(true);
       if (url.includes('subscriptionsv2')) return {
         testPurchase:{}, externalAccountIdentifiers:{obfuscatedExternalAccountId:ledger.owner},
         subscriptionState:active?'SUBSCRIPTION_STATE_ACTIVE':'SUBSCRIPTION_STATE_EXPIRED',

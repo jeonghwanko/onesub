@@ -58,6 +58,9 @@ Use a separate QA app and dedicated QA products in Play Console. Check the
 [Google testing guide](https://developer.android.com/google/play/billing/test) for license
 testing and sideloading. Pick the package registered for this test, matching SKU types,
 an eligible region, an eligible tester and a test card. Leave the production catalog unchanged.
+For both play and server modes set `ONESUB_QA_PLAY_PACKAGE` independently from the trusted
+Play Console entry before running any command. Never populate it from a downloaded profile.
+The CLI rejects mismatches before build, installation or network access.
 
 **Real charges are possible.** The flag is an operator confirmation. It cannot identify the account
 selected in Play. Cancel unless the correct license tester, test purchase notice and test card are

@@ -15,7 +15,8 @@ When only this skill is installed, see [the public guide](https://github.com/jeo
 3. Confirm the intended device serial and authorization before qa install. Never uninstall
    another app or change store permissions to resolve a conflict.
 4. For mock use qa start. For explicit license testing confirm a separate test app, eligible
-   account and approved QA access before using qa start --license-tester. Keep pairing codes
+   account and approved QA access before using qa start --license-tester. Verify
+   ONESUB_QA_PLAY_PACKAGE independently against Play Console. Keep pairing codes
    on the PC. The operator must verify the test card and approve checkout on the device.
    Stop on real payment methods or account mismatch.
 5. Compare qa report before and after restore and revocation. Distinguish simulated, Play,

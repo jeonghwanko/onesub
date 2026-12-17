@@ -43,10 +43,17 @@ export function verify(item, data, owner) {
   return {};
 }
 
-export function play(config, ledger, access, get = request) {
+// A downloaded catalog cannot select the package queried with the operator's credentials.
+export function confirmPackage(config, approved) {
+  check(typeof approved === 'string' && /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+\.qa$/.test(approved)
+    && approved === config.applicationId, 'Set ONESUB_QA_PLAY_PACKAGE to the independently verified QA package');
+}
+
+export function play(config, ledger, access, approved, get = request) {
+  confirmPackage(config, approved);
   check(access, 'Set ONESUB_QA_PLAY_TOKEN to a short-lived Android Publisher access token');
   const base = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/' +
-    config.applicationId + '/purchases/';
+    encodeURIComponent(approved) + '/purchases/';
   async function lookup(item, proof) {
     check(typeof proof === 'string' && proof.length > 0 && proof.length <= 4096 && !/^\.+$/.test(proof));
     const path = item.type === 'subscription' ? 'subscriptionsv2' : 'productsv2';

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { check, hash, openLedger, validate } from './ledger.mjs';
 import { bridge } from './bridge.mjs';
-import { play, remote } from './play.mjs';
+import { confirmPackage, play, remote } from './play.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -110,6 +110,7 @@ export async function run(args) {
   check(!option || (action === 'start' && option === '--license-tester') ||
     (action === 'build' && option === '--offline'),help);
   const config = validate(JSON.parse(readFileSync('billing-qa.json','utf8')));
+  if (config.mode !== 'mock') confirmPackage(config,env.ONESUB_QA_PLAY_PACKAGE);
   const fingerprint = hash(JSON.stringify(config));
   const apk = resolve('billing-lab-' + fingerprint.slice(0,16) + '.apk');
   if (action === 'doctor') {
@@ -148,7 +149,7 @@ export async function run(args) {
   try {
     const ledger = config.mode === 'server' ? null : openLedger(profile,config);
     const provider = config.mode === 'server' ? await remote(env) :
-      config.mode === 'play' ? play(config,ledger,env.ONESUB_QA_PLAY_TOKEN) : null;
+      config.mode === 'play' ? play(config,ledger,env.ONESUB_QA_PLAY_TOKEN,env.ONESUB_QA_PLAY_PACKAGE) : null;
     if (action === 'report') {
       console.log(JSON.stringify({mode:'server',wallet:await provider.wallet()},null,2));
       return;
