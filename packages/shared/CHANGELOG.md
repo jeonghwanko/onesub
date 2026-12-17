@@ -1,5 +1,15 @@
 # @onesub/shared
 
+## 0.18.0
+
+### Minor Changes
+
+- b2a7255: Expose the optional isolated tenant purchase reversal contract.
+
+### Patch Changes
+
+- 2e56ddd: Point the package homepage to https://onesub.oddbout.com/.
+
 ## 0.17.0
 
 ### Minor Changes

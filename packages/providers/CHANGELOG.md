@@ -1,5 +1,11 @@
 # @onesub/providers
 
+## 0.5.1
+
+### Patch Changes
+
+- 2e56ddd: Point the package homepage to https://onesub.oddbout.com/.
+
 ## 0.5.0
 
 ### Minor Changes

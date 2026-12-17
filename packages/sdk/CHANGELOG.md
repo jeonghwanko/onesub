@@ -1,5 +1,14 @@
 # @jeonghwanko/onesub-sdk
 
+## 0.12.1
+
+### Patch Changes
+
+- 2e56ddd: Point the package homepage to https://onesub.oddbout.com/.
+- Updated dependencies [b2a7255]
+- Updated dependencies [2e56ddd]
+  - @onesub/shared@0.18.0
+
 ## 0.12.0
 
 ### Minor Changes

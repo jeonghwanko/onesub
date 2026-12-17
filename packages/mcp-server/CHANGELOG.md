@@ -1,5 +1,15 @@
 # @onesub/mcp-server
 
+## 0.5.2
+
+### Patch Changes
+
+- 2e56ddd: Point the package homepage to https://onesub.oddbout.com/.
+- Updated dependencies [b2a7255]
+- Updated dependencies [2e56ddd]
+  - @onesub/shared@0.18.0
+  - @onesub/providers@0.5.1
+
 ## 0.5.1
 
 ### Patch Changes
