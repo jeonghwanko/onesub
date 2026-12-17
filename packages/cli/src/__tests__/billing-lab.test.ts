@@ -3,12 +3,15 @@ import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { generateKeyPairSync } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 
 // Test the JS that actually ships with the CLI. Android is built separately.
 const base = '../../templates/billing-lab/';
 const { validate, openLedger, hash } = await import(base + 'ledger.mjs');
 const { bridge } = await import(base + 'bridge.mjs');
 const { verify, play, remote } = await import(base + 'play.mjs');
+const { accessToken, discover, parseSetup, profile } = await import(base + 'setup.mjs');
 const config = {
   applicationId:'org.example.fixture.qa',mode:'mock',
   products:[
@@ -29,6 +32,55 @@ afterEach(() => {
 });
 
 describe('Billing Lab', () => {
+  it('only signs for the fixed OAuth audience and never sends the private key', async () => {
+    const path = file();
+    const key = generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
+    const data = {type:'service_account',client_email:'lab@example.iam.gserviceaccount.com',
+      private_key:key,token_uri:'https://oauth2.googleapis.com/token'};
+    writeFileSync(path,JSON.stringify(data));
+    let calls = 0;
+    const send = async (url:string, options:RequestInit) => {
+      calls++;
+      expect(url).toBe(data.token_uri);
+      expect(options.redirect).toBe('error');
+      expect(String(options.body)).not.toContain('PRIVATE');
+      const jwt = (options.body as URLSearchParams).get('assertion')!;
+      const claims = JSON.parse(Buffer.from(jwt.split('.')[1],'base64url').toString());
+      expect(claims.aud).toBe(url);
+      expect(claims.scope).toBe('https://www.googleapis.com/auth/androidpublisher');
+      return Response.json({access_token:crypto.randomUUID(),expires_in:3600});
+    };
+    expect(await accessToken(path,send)).toBeTruthy();
+    writeFileSync(path,JSON.stringify({...data,token_uri:'https://example.invalid'}));
+    await expect(accessToken(path,send)).rejects.toThrow();
+    expect(calls).toBe(1);
+  });
+
+  it('checks all catalog pages, asks for grant semantics and preserves an existing profile', async () => {
+    const pkg = config.applicationId;
+    const paths:string[] = [];
+    const items = await discover(pkg,crypto.randomUUID(),async (url:string) => {
+      const path = url.split('/').at(-1)!;
+      paths.push(path);
+      const product = (productId:string,state:string) => ({productId,purchaseOptions:[{state}]});
+      if (path === 'oneTimeProducts') return Response.json({
+        oneTimeProducts:[product('inactive','INACTIVE'),product('energy','ACTIVE')],nextPageToken:'page2'});
+      if (path.includes('pageToken')) return Response.json({oneTimeProducts:[product('storage','ACTIVE')]});
+      if (path === 'subscriptions') return Response.json({subscriptions:[
+        {productId:'premium',basePlans:[{state:'ACTIVE',basePlanId:'monthly'}]}]});
+      return Response.json({});
+    });
+    expect(paths).toContain('voidedpurchases?type=1&maxResults=1');
+    const answers = ['consumable 150','durable 4'];
+    const generated = await profile(pkg,items,null,()=>answers.shift());
+    expect(generated).toEqual({...config,mode:'play'});
+    expect(await profile(pkg,items,generated)).toBe(generated);
+    await expect(profile(pkg,items.slice(1),generated)).rejects.toThrow();
+    await expect(profile(pkg,items,config)).rejects.toThrow();
+    await expect(discover(pkg,'',async()=>new Response('',{status:403}))).rejects.toThrow(/403/);
+    expect(()=>parseSetup(['--package','com.example.live'])).toThrow();
+    expect(()=>parseSetup(['--package',pkg,'--license-tester','--check'])).toThrow();
+  });
   it('validates the shipped profile and rejects production, injected build args and ambiguous grants', () => {
     const example = JSON.parse(readFileSync(new URL('../../templates/billing-lab/example.json',import.meta.url),'utf8'));
     expect(validate(example).mode).toBe('mock');

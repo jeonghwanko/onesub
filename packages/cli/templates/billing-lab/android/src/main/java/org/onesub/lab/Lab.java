@@ -213,6 +213,10 @@ public final class Lab extends Activity implements PurchasesUpdatedListener {
 
     private void receive(BillingResult result, List<Purchase> list) {
         runOnUiThread(() -> {
+            if (result.getResponseCode()==BillingClient.BillingResponseCode.ITEM_UNAVAILABLE) {
+                note("Play 4 · Item unavailable. Check tester account, region and active products. USB installs may use the first Google account. Try Play internal testing.");
+                return;
+            }
             if (result.getResponseCode()!=0 || list==null) { note("Play response " + result.getResponseCode()); return; }
             for (Purchase p : list) {
                 if (p.getPurchaseState()!=Purchase.PurchaseState.PURCHASED) { note("Pending · no grant"); continue; }

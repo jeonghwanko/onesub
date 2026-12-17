@@ -10,13 +10,17 @@ When only this skill is installed, see [the public guide](https://github.com/jeo
 
 1. Inspect the requested QA package and catalog. Keep real identifiers and credentials local.
    Default to mock. Never infer that a production application ID is a test target.
-2. Run `npx @onesub/cli qa init lab` in a private workspace. Set a dedicated .qa ID and
+2. For Play users with a local service account, use `qa play --package <id> --key <path> --check`
+   in a private directory. Never ask for key contents. Confirm grant amounts and consumable types.
+   For mock run `npx @onesub/cli qa init lab` in a private workspace. Set a dedicated .qa ID and
    products in billing-qa.json. Run qa doctor and qa build there.
 3. Confirm the intended device serial and authorization before qa install. Never uninstall
    another app or change store permissions to resolve a conflict.
 4. For mock use qa start. For explicit license testing confirm a separate test app, eligible
    account and approved QA access before using qa start --license-tester. Verify
-   ONESUB_QA_PLAY_PACKAGE independently against Play Console. Keep pairing codes
+   ONESUB_QA_PLAY_PACKAGE independently against Play Console. The key-based alternative
+   `qa play --license-tester` also builds and installs. For Play code 4, check account selection
+   and install source before recommending any upload. Keep pairing codes
    on the PC. The operator must verify the test card and approve checkout on the device.
    Stop on real payment methods or account mismatch.
 5. Compare qa report before and after restore and revocation. Distinguish simulated, Play,

@@ -5,6 +5,8 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline/promises';
+import { accessToken, discover, parseSetup, profile } from './setup.mjs';
 import { check, hash, openLedger, validate } from './ledger.mjs';
 import { bridge } from './bridge.mjs';
 import { confirmPackage, play, remote } from './play.mjs';
@@ -14,6 +16,10 @@ const env = process.env;
 const port = 'tcp:38741';
 const builds = join(homedir(),'.onesub','billing-lab','builds');
 const help = `OneSub Android Billing Lab
+  onesub qa play --package org.example.app.qa --key /absolute/path.json
+    --check            Inspect Play catalog and refund access only
+    --license-tester   Build if absent, install without replacing, launch and pair
+    --offline          Use Gradle cache (Play still requires internet)
   onesub qa init [directory]   Create a new mock profile
   onesub qa doctor             Validate profile and inspect tool availability
   onesub qa build [--offline]  Build a debug APK from the bundled template
@@ -40,10 +46,13 @@ function launcher() {
   return jar;
 }
 
+function adbBinary() {
+  check(env.ANDROID_HOME,'Set ANDROID_HOME to the Android SDK root');
+  return join(env.ANDROID_HOME,'platform-tools',process.platform === 'win32' ? 'adb.exe' : 'adb');
+}
 function adb(...args) {
   check(env.ANDROID_SERIAL && /^[a-zA-Z0-9.:_-]+$/.test(env.ANDROID_SERIAL),'Set ANDROID_SERIAL explicitly');
-  const binary = join(env.ANDROID_HOME,'platform-tools',process.platform === 'win32' ? 'adb.exe' : 'adb');
-  return command(binary,['-s',env.ANDROID_SERIAL,...args],root);
+  return command(adbBinary(),['-s',env.ANDROID_SERIAL,...args],root);
 }
 
 function build(config, fingerprint, apk, offline) {
@@ -95,9 +104,54 @@ async function runBridge(config,ledger,provider) {
   }
 }
 
-export async function run(args) {
+async function setupPlay(args) {
+  const options = parseSetup(args);
+  const pkg = options.package;
+  const token = await accessToken(options.key);
+  const items = await discover(pkg,token);
+  console.log('Active Play catalog and refund access verified for',pkg);
+  for (const item of items) console.log(item.id,item.plans.join(', ') || 'one-time');
+  console.log('Checkout eligibility is separate. Code 4: check license tester, eligible region and account used to install.');
+  console.log('USB installs may use the first Google account. For multiple accounts use a dedicated device or Play internal testing.');
+  const path = 'billing-qa.json';
+  const existing = existsSync(path) ? validate(JSON.parse(readFileSync(path,'utf8'))) : null;
+  if (options.check && !existing) return;
+  const config = await profile(pkg,items,existing,async prompt => {
+    check(process.stdin.isTTY,'Run interactively to select grants or supply an existing Play profile');
+    const rl = createInterface({input:process.stdin,output:process.stdout});
+    try { return (await rl.question(prompt)).trim(); } finally { rl.close(); }
+  });
+  if (options.check) return;
+  if (!existing) writeFileSync(path,JSON.stringify(config,null,2)+'\n',{flag:'wx',mode:0o600});
+  if (!options['license-tester']) {
+    console.log('Play profile ready. Rerun with --license-tester on a dedicated device. Cancel any real payment method.');
+    return;
+  }
+  env.ONESUB_QA_PLAY_PACKAGE = pkg;
+  const approved = { fingerprint:hash(JSON.stringify(config)) };
+  if (!env.ANDROID_SERIAL) {
+    const serial = command(adbBinary(),['-d','get-serialno'],root);
+    check(serial && serial !== 'unknown','Connect one authorized USB device or set ANDROID_SERIAL');
+    env.ANDROID_SERIAL = serial;
+  }
+  check(adb('get-state') === 'device','ADB not ready');
+  const installed = adb('shell','pm','list','packages',pkg).split(/\r?\n/).includes('package:' + pkg);
+  if (!installed) {
+    const apk = 'billing-lab-' + hash(JSON.stringify(config)).slice(0,16) + '.apk';
+    if (!existsSync(apk)) await run(options.offline ? ['build','--offline'] : ['build'],approved);
+    await run(['install'],approved);
+  } else console.log('Keeping the installed app. An incompatible profile cannot pair.');
+  const component = pkg + '/org.onesub.lab.Lab';
+  const activity = adb('shell','am','start','-W','-n',component);
+  check(activity.includes('Status: ok'),'No compatible Billing Lab activity. Do not replace an unrelated app.');
+  // The bearer is passed in memory only. Never expose it to Gradle, ADB or a child environment.
+  return run(['start','--license-tester'],{...approved,token:await accessToken(options.key)});
+}
+
+export async function run(args, approved) {
   const [action, option, extra] = args;
   if (!action || action === '--help') return console.log(help);
+  if (action === 'play') return setupPlay(args.slice(1));
   check(!extra,help);
   if (action === 'init') {
     const dir = resolve(option ?? 'billing-lab');
@@ -110,8 +164,12 @@ export async function run(args) {
   check(!option || (action === 'start' && option === '--license-tester') ||
     (action === 'build' && option === '--offline'),help);
   const config = validate(JSON.parse(readFileSync('billing-qa.json','utf8')));
-  if (config.mode !== 'mock') confirmPackage(config,env.ONESUB_QA_PLAY_PACKAGE);
+  if (config.mode !== 'mock' && !(action === 'report' && config.mode === 'play')) {
+    confirmPackage(config,env.ONESUB_QA_PLAY_PACKAGE);
+  }
   const fingerprint = hash(JSON.stringify(config));
+  if (approved) check(config.mode === 'play' && approved.fingerprint === fingerprint,
+    'Profile changed during setup. Review billing-qa.json before trying again.');
   const apk = resolve('billing-lab-' + fingerprint.slice(0,16) + '.apk');
   if (action === 'doctor') {
     console.log('Validated:', config.mode, config.applicationId, config.products.length, 'products');
@@ -149,7 +207,7 @@ export async function run(args) {
   try {
     const ledger = config.mode === 'server' ? null : openLedger(profile,config);
     const provider = config.mode === 'server' ? await remote(env) :
-      config.mode === 'play' ? play(config,ledger,env.ONESUB_QA_PLAY_TOKEN,env.ONESUB_QA_PLAY_PACKAGE) : null;
+      config.mode === 'play' ? play(config,ledger,approved?.token ?? env.ONESUB_QA_PLAY_TOKEN,env.ONESUB_QA_PLAY_PACKAGE) : null;
     if (action === 'report') {
       console.log(JSON.stringify({mode:'server',wallet:await provider.wallet()},null,2));
       return;
