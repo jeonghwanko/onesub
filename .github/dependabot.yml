@@ -8,6 +8,10 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
+      # react and react-dom refuse to run at different versions, so separate PRs
+      # can never pass on their own (see closed PRs #217 and #220).
+      react:
+        patterns: [react, react-dom, '@types/react', '@types/react-dom']
       dev-dependencies:
         dependency-type: development
         update-types: [minor, patch]
@@ -25,6 +29,10 @@ updates:
       # TypeScript 6 changed node: specifier resolution + ambient types
       # handling (see closed PR #8). Revisit after 6.x matures.
       - dependency-name: typescript
+        update-types: [version-update:semver-major]
+      # jsdom 30 requires Node ^22.22.2, above this repository's 22.19 minimum
+      # (see closed PR #219). Revisit when that minimum moves.
+      - dependency-name: jsdom
         update-types: [version-update:semver-major]
       # ioredis-mock (the test double) only supports ioredis ^5, so an ioredis
       # major bump breaks redis-store tests (see closed PR #187). Re-enable once
