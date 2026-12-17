@@ -17,6 +17,8 @@ npm run docs:check
 Deploy [routes.mjs](routes.mjs), [index.html](index.html), [integration.html](integration.html)
 and [og.png](og.png) together. Check GET and HEAD to `/integration` and make sure
 `/integration/` redirects to the canonical path. The integration page has no JavaScript or web form.
+Nothing on the home page links to it. Share it only in outreach emails: its only contact path is a
+reply to that email.
 The hosted gateway loads the files at startup. A Git push does not deploy this site.
 Call `serveSite(req, res, fail)` after HTTPS, host and body checks, before the existing GET
 allowlist, authentication and rate limiter. Return immediately when it returns true.
