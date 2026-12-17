@@ -161,6 +161,9 @@ jobs:
         run: corepack npm ci
       - name: Build shared and server
         run: corepack npm run build -w @onesub/shared && corepack npm run build -w @onesub/server
+      # A CommonJS and an ES module host must both accept the published types.
+      - name: Type-check consumers
+        run: corepack npm run type-check:consumers -w @onesub/server
       # The build needs Node 22; only the built package has to run on Node 20.
       - uses: actions/setup-node@v7
         with:

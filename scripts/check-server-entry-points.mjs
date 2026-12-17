@@ -10,8 +10,8 @@ const require = createRequire(serverPackage);
 const { exports } = require('./package.json');
 
 const entryPoints = {
-  require: () => require(exports['.'].require),
-  import: () => import(new URL(exports['.'].import, serverPackage).href),
+  require: () => require(exports['.'].require.default),
+  import: () => import(new URL(exports['.'].import.default, serverPackage).href),
 };
 
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
