@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>In-app purchase integration for Expo teams · OneSub</title>
+<meta name="description" content="A scoped Apple and Google Play integration pilot for Expo agencies that want to run purchase validation on their client's own backend.">
+<link rel="canonical" href="https://onesub.oddbout.com/integration">
+<meta property="og:title" content="In-app purchase integration for Expo teams · OneSub">
+<meta property="og:description" content="One Expo app, one product, both stores. A scoped integration and handoff on your client's backend.">
+<meta property="og:url" content="https://onesub.oddbout.com/integration">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://onesub.oddbout.com/og.png">
+<meta name="theme-color" content="#0b0b13">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0b0b13;--ink:#f7f4ff;--sub:#c2bed2;--violet:#c7b6ff;--mint:#76eaca;--line:#363046}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{width:min(1090px,calc(100% - 40px));margin-inline:auto}
+a{color:var(--violet);text-underline-offset:4px}a:focus-visible{outline:3px solid var(--mint);outline-offset:5px}
+header,footer{border-bottom:1px solid var(--line)}nav,footer .wrap{min-height:68px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+nav a,.brand{text-decoration:none}.brand{display:inline-flex;gap:10px;align-items:center;color:var(--ink);font-size:22px;font-weight:750;letter-spacing:-.04em}
+.brand:before{content:"";display:block;width:22px;height:22px;border:5px solid var(--violet);border-radius:50%}
+.hero{border-bottom:1px solid var(--line);background:radial-gradient(ellipse at 82% 60%,#211742,transparent 62%)}
+.hero>.wrap{display:grid;grid-template-columns:1.3fr 1fr;gap:40px;align-items:center;padding-block:76px 68px}
+.eyebrow,.sample{color:var(--mint);font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.11em;text-transform:uppercase}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(36px,5.4vw,70px);line-height:1.05;letter-spacing:-.055em;margin-block:15px 18px}h1 em{color:var(--violet);font-style:normal}
+h2{font-size:clamp(28px,4vw,43px);line-height:1.12;letter-spacing:-.035em;margin:10px 0 18px}h3{font-size:19px;line-height:1.3;margin-bottom:8px}
+p,li{color:var(--sub)}.hero p{max-width:48ch;font-size:18px}
+.cta{display:inline-flex;min-height:46px;align-items:center;padding:10px 17px;border-radius:10px;background:var(--violet);color:#160d2b;font-weight:750;text-decoration:none;margin-top:23px}
+.cta:hover{background:#e4d9ff}
+.hero p.hero-note{font-size:14px;margin-top:9px}
+.preview{border:1px solid #514167;border-radius:18px;background:#171326;overflow:hidden;box-shadow:0 18px 48px #07060c55}
+.preview p{font-size:14px}.preview>div{padding:16px 20px}.preview>div+div{border-top:1px solid var(--line)}
+.preview ul{margin:8px 0 0;padding-inline-start:20px;font-size:15px}.preview li+li{margin-top:6px}
+.contact-note{margin-top:16px;font-size:14px}.resources{font-size:14px}.resources a{display:inline-block}
+.preview strong{display:block;font-size:17px;margin-top:5px}.preview .sample{font-size:11px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.steps article{padding:20px;border:1px solid var(--line);border-radius:13px;background:#12101b}
+.steps h3{margin-top:10px}section.wrap{padding-block:48px;border-bottom:1px solid var(--line)}
+
+footer{border:0}footer .wrap{color:var(--sub);font-size:14px}
+@media(max-width:730px){.hero>.wrap{grid-template-columns:minmax(0,1fr);gap:24px}.hero>.wrap{padding-block:40px}.steps{grid-template-columns:minmax(0,1fr)}section.wrap{padding-block:33px}}
+</style>
+</head>
+<body>
+<header><nav class="wrap" aria-label="Main navigation"><a class="brand" href="/">OneSub</a><a href="/docs">Developer docs</a></nav></header>
+<main>
+<section class="hero"><div class="wrap">
+<div>
+<p class="eyebrow">For Expo teams</p>
+<h1>Add in-app purchases to <em>your Expo app.</em></h1>
+<p>One product on the App Store and Google Play. Purchase verification runs on your client’s backend.</p>
+<a class="cta" href="#contact">How to request a quote</a>
+<p class="hero-note">Free inquiry. Paid integration.</p>
+</div>
+<aside class="preview" aria-label="Pilot deliverables">
+<div><p class="sample">What you get</p>
+<ul><li>Integration code for both stores</li><li>Sandbox checks for purchases, restores where supported, and retries without duplicate grants</li><li>Deployment and troubleshooting notes</li></ul></div>
+<div><p>Moving existing subscribers? We scope migration separately.</p></div>
+</aside>
+</div></section>
+<section class="wrap" id="contact" aria-labelledby="contact-title">
+<h2 id="contact-title">From first email to kickoff</h2>
+<div class="steps">
+<article><p class="sample">01 · Inquire</p><h3>Tell us what you’re shipping</h3><p>Reply to the email that brought you here with your backend, first product, and target launch date.</p></article>
+<article><p class="sample">02 · Agree</p><h3>Review a fixed quote</h3><p>We agree by email on scope, price, timeline, what we’ll verify, and when each payment is due.</p></article>
+<article><p class="sample">03 · Pay</p><h3>Pay the PayPal invoice</h3><p>After you approve the quote, we email a private PayPal invoice for the upfront amount. Work starts when it clears. Any balance is due as agreed.</p></article>
+</div>
+<p class="contact-note">Keep project details in the email thread. Don’t send credentials, receipts, or customer data.</p>
+</section>
+<section class="wrap resources" aria-label="Developer resources">
+<p><a href="https://github.com/jeonghwanko/onesub/blob/master/docs/TESTING.md">Mock-receipt test guide</a> · <a href="https://github.com/jeonghwanko/onesub">Source code (MIT)</a> · <a href="/setup">Public technical help</a></p>
+</section>
+</main>
+<footer><div class="wrap"><a class="brand" href="/">OneSub</a></div></footer>
+</body>
+</html>

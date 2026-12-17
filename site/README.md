@@ -14,13 +14,17 @@ node --test site/routes.test.mjs
 npm run docs:check
 ```
 
-Deploy [routes.mjs](routes.mjs), [index.html](index.html) and [og.png](og.png) together.
+Deploy [routes.mjs](routes.mjs), [index.html](index.html), [integration.html](integration.html)
+and [og.png](og.png) together. Check GET and HEAD to `/integration` and make sure
+`/integration/` redirects to the canonical path. The integration page has no JavaScript or web form.
+Nothing on the home page links to it. Share it only in outreach emails: its only contact path is a
+reply to that email.
 The hosted gateway loads the files at startup. A Git push does not deploy this site.
 Call `serveSite(req, res, fail)` after HTTPS, host and body checks, before the existing GET
 allowlist, authentication and rate limiter. Return immediately when it returns true.
 For false, check the resulting request path against the existing allowlist before proxying.
-Do not mount the directory as a static file server. The helper serves only the page and preview.
-It generates the content security policy from the inline script and style. Keep one of each.
+Do not mount the directory as a static file server. The helper serves only the two pages and preview.
+It generates content security policies from each page’s inline style and, on the home page, its inline script.
 
 Stage the new files on an isolated listener. Check both languages, the links to the docs and
 setup sections, and the [hosted API](../docs/HOSTED-API.md) with and without its prefix.

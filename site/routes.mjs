@@ -2,16 +2,21 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 
 const page = readFileSync(new URL('./index.html', import.meta.url))
+const integration = readFileSync(new URL('./integration.html', import.meta.url))
 const preview = readFileSync(new URL('./og.png', import.meta.url))
-const source = page.toString('utf8').replaceAll('\r\n', '\n')
-function hash(tag) {
+function hash(body, tag) {
+  const source = body.toString('utf8').replaceAll('\r\n', '\n')
   const content = source.match(new RegExp('<' + tag + '>([\\s\\S]+?)</' + tag + '>'))?.[1]
   if (!content) throw Error('Missing inline ' + tag)
   return "'sha256-" + createHash('sha256').update(content).digest('base64') + "'"
 }
 const policy = [
   "default-src 'none'", "img-src 'self' data:", "frame-ancestors 'none'", "base-uri 'none'",
-  "form-action 'none'", 'script-src ' + hash('script'), 'style-src ' + hash('style')
+  "form-action 'none'", 'script-src ' + hash(page, 'script'), 'style-src ' + hash(page, 'style')
+].join('; ')
+const integrationPolicy = [
+  "default-src 'none'", "frame-ancestors 'none'", "base-uri 'none'",
+  "form-action 'none'", 'style-src ' + hash(integration, 'style')
 ].join('; ')
 const sections = new Map([
   ['/docs', 'docs'], ['/docs/', 'docs'], ['/setup', 'setup'], ['/setup/', 'setup'],
@@ -26,6 +31,8 @@ export function route(method, url) {
     return path === '/' ? { body: page, type: 'text/html; charset=utf-8' }
       : { body: preview, type: 'image/png' }
   }
+  if (path === '/integration') return { body: integration, type: 'text/html; charset=utf-8', policy: integrationPolicy }
+  if (path === '/integration/') return { location: '/integration' }
   if (sections.has(path)) return { location: '/#' + sections.get(path) }
   if (method !== 'GET') return { error: 405 }
   if (url === '/api/health' || path === '/api/onesub/status' || path === '/api/onesub/purchase/status') {
@@ -39,7 +46,7 @@ export function serveSite(req, res, fail) {
   if (result.error) { fail(result.error); return true }
   if (result.upstream) { req.url = result.upstream; return false }
   res.setHeader('Referrer-Policy', 'no-referrer')
-  res.setHeader('Content-Security-Policy', policy)
+  res.setHeader('Content-Security-Policy', result.policy ?? policy)
   res.setHeader('X-Frame-Options', 'DENY')
   if (result.location) {
     res.statusCode = 302
