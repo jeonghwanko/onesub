@@ -1,0 +1,14 @@
+{
+  // Compiles one CommonJS and one ES module host against the built package, the
+  // way an application with `module: node16` does. Needs a server build first.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "node16",
+    "moduleResolution": "node16",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "files": ["consumer.cts", "consumer.mts"]
+}

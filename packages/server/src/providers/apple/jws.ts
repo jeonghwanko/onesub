@@ -2,9 +2,10 @@
  * StoreKit 2 JWS verification: the x5c chain must terminate at a bundled Apple
  * root CA, and the leaf key (memoised per chain) verifies the signature.
  */
-import { decodeJwt, decodeProtectedHeader, importX509, jwtVerify } from 'jose';
+import type { importX509 } from 'jose';
 import { X509Certificate } from 'node:crypto';
 import { APPLE_ROOT_CA_PEMS } from '../apple-root-ca.js';
+import { loadJose } from '../../jose.js';
 import { log } from '../../logger.js';
 import { VerifiedKeyCache } from '../verified-key-cache.js';
 
@@ -149,6 +150,7 @@ export function clearAppleCertCache(): void {
  * (dev/test only).
  */
 export async function decodeJws<T>(jws: string, skipVerification = false): Promise<T> {
+  const jose = await loadJose();
   if (skipVerification) {
     if (process.env['NODE_ENV'] === 'production') {
       log.warn(
@@ -156,10 +158,10 @@ export async function decodeJws<T>(jws: string, skipVerification = false): Promi
           'JWS signatures are NOT being verified. This is a security risk.',
       );
     }
-    return decodeJwt(jws) as T;
+    return jose.decodeJwt(jws) as T;
   }
 
-  const header = decodeProtectedHeader(jws) as { x5c?: string[]; alg?: string };
+  const header = jose.decodeProtectedHeader(jws) as { x5c?: string[]; alg?: string };
   const x5c = header.x5c;
   if (!x5c || x5c.length === 0) {
     throw new Error('[onesub/apple] JWS header missing x5c certificate chain');
@@ -171,9 +173,9 @@ export async function decodeJws<T>(jws: string, skipVerification = false): Promi
   // alg must never be served a key imported for another one.
   const key = await appleLeafKeys.resolve([alg, ...x5c], async () => {
     const { leafPem, notAfter } = verifyAppleCertChain(x5c);
-    return { key: await importX509(leafPem, alg), notAfter };
+    return { key: await jose.importX509(leafPem, alg), notAfter };
   });
 
-  const { payload } = await jwtVerify(jws, key);
+  const { payload } = await jose.jwtVerify(jws, key);
   return payload as T;
 }

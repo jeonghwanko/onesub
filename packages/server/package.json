@@ -8,9 +8,14 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
   "sideEffects": false,
@@ -21,8 +26,9 @@
   ],
   "scripts": {
     "build": "npm run build:types && npm run build:bundle",
-    "build:types": "tsc --emitDeclarationOnly",
+    "build:types": "tsc --emitDeclarationOnly && rollup -c rollup.dts.config.mjs",
     "build:bundle": "tsup",
+    "type-check:consumers": "tsc -p type-tests",
     "dev": "tsc --watch",
     "size": "size-limit",
     "start": "node dist/index.js",
@@ -92,6 +98,8 @@
     "ioredis": "^5.0.0",
     "ioredis-mock": "^8.9.0",
     "pg": "^8.23.0",
+    "rollup": "^4.71.1",
+    "rollup-plugin-dts": "^6.5.1",
     "size-limit": "^14.1.0",
     "tsup": "^9.0.0",
     "typescript": "^5.7.0"
