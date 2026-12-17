@@ -178,6 +178,12 @@ required CI check. If a deliberate surface addition exceeds a ceiling, raise the
 and add a dated comment recording the reason and the measured size, following the existing entry.
 Do not delete the check or a budget entry to make it pass.
 
+**The server's CJS bundle must not `require()` an ESM-only package.** Node below 20.19 / 22.12 throws
+`ERR_REQUIRE_ESM`, and newer versions hide the mistake. `tsup.config.ts` therefore inlines
+`@onesub/shared` into the CJS bundle, and `jose` is loaded through `loadJose()` in
+`packages/server/src/jose.ts`; import only types from `jose` directly. After a server build,
+`node scripts/check-server-entry-points.mjs` checks both entry points on the Node that runs it.
+
 **Never run these locally.** `npm run version-packages` and `npm run release` are owned by the
 `Release` workflow. `version-packages` runs `changeset version`, which rewrites every package version
 field, rewrites every per-package `CHANGELOG.md`, and consumes `.changeset/*.md` — exactly the
@@ -328,7 +334,8 @@ wants a run against a real database before it is trusted.
 
 Plus separate jobs in the same unfiltered workflow: dashboard lint/type-check/build, a clean
 dashboard Docker image build, SDK compilation and tests against both ends of the supported
-react-native-iap v15 line, `docs:check`, and CodeQL `security-extended`. CI can therefore be red for
+react-native-iap v15 line, the built server loaded on Node 20.0.0 with both `require()` and `import`
+(`scripts/check-server-entry-points.mjs`), `docs:check`, and CodeQL `security-extended`. CI can therefore be red for
 one of these while the root build is green. The release job depends on every validation job,
 including matrix entries, before publishing on master.
 

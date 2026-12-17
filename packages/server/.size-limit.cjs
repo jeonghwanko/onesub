@@ -69,6 +69,10 @@
 // Google tokens no longer granting access, stale-RTDN retry during a Play
 // outage, and refund-time snapshots. Measured 45.05/45.40 KB at the bump;
 // 45.15/45.50 KB after the fourth review's fixes.
+//
+// 2026-12-18: 44.2/45.5 KB after inlining `@onesub/shared` into the CJS bundle and
+// loading jose with `import()`, so `require()` works on Node below 20.19 / 22.12.
+// Inlining jose as well would have taken CJS to about 57 KB. Limit unchanged.
 module.exports = [
   {
     name: 'esm bundle (gzipped)',

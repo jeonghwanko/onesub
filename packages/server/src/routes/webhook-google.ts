@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import type { createRemoteJWKSet } from 'jose';
 import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { GoogleNotificationPayload, OneSubServerConfig, SubscriptionInfo } from '@onesub/shared';
@@ -22,6 +22,7 @@ import type {
   GoogleVoidedNotification,
   GoogleOneTimeProductNotification,
 } from '../providers/google.js';
+import { loadJose } from '../jose.js';
 import { log } from '../logger.js';
 import { ProviderUnavailableError } from '../providers/errors.js';
 import { isStaleSnapshot, laterStateAsOf } from '../lifecycle.js';
@@ -35,11 +36,6 @@ const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 
 let googleJwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
-function getGoogleJwks(): ReturnType<typeof createRemoteJWKSet> {
-  if (!googleJwks) googleJwks = createRemoteJWKSet(new URL(GOOGLE_JWKS_URL));
-  return googleJwks;
-}
-
 export async function verifyGooglePushToken(
   req: Request,
   expectedAudience: string,
@@ -47,8 +43,10 @@ export async function verifyGooglePushToken(
 ): Promise<boolean> {
   const authHeader = req.headers['authorization'];
   if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) return false;
+  const jose = await loadJose();
   try {
-    const { payload } = await jwtVerify(authHeader.slice('Bearer '.length).trim(), getGoogleJwks(), {
+    googleJwks ??= jose.createRemoteJWKSet(new URL(GOOGLE_JWKS_URL));
+    const { payload } = await jose.jwtVerify(authHeader.slice('Bearer '.length).trim(), googleJwks, {
       audience: expectedAudience,
       // Any Google Cloud principal can mint an OIDC token with an arbitrary
       // audience — issuer (and, when configured, the push service-account
