@@ -84,6 +84,14 @@ for (const workspace of rootManifest.workspaces) {
   });
   const missingEntryPoints = [...declaredEntryPoints(manifest)].filter((path) => !files.has(path));
 
+  if (manifest.name === '@onesub/cli') {
+    for (const name of ['cli.mjs', 'example.json', 'bridge.mjs', 'ledger.mjs', 'play.mjs',
+      'android/settings.gradle', 'android/build.gradle', 'android/gradle.properties',
+      'android/src/main/AndroidManifest.xml', 'android/src/main/res/xml/network.xml',
+      'android/src/main/java/org/onesub/lab/Lab.java']) {
+      if (!files.has('templates/billing-lab/' + name)) failures.push('Missing Billing Lab file: ' + name);
+    }
+  }
   if (testArtifacts.length > 0) {
     failures.push(`${manifest.name}: test artifacts shipped: ${testArtifacts.join(', ')}`);
   }

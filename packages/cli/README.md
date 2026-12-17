@@ -43,7 +43,27 @@ That's it. No prompts, no interactive questionnaire — same scaffold every time
 ```
 onesub init [directory]   Scaffold into <directory> (default: .)
 onesub dev [--port N]     Start a fully mocked local server (default port: 4100)
+onesub qa --help          Android Billing Lab commands and setup
 onesub --help             Show help
 ```
+
+## Android Billing Lab
+
+Build a separate debug app without adding billing code to your game. Start with the bundled mock profile.
+
+```sh
+npx @onesub/cli qa init lab
+cd lab
+npx @onesub/cli qa doctor
+npx @onesub/cli qa build
+npx @onesub/cli qa install
+npx @onesub/cli qa start
+npx @onesub/cli qa report
+```
+
+Install JDK 17 or 21, Gradle 8.11.1 and Android SDK 36 first. See the
+[Billing Lab playbook](https://github.com/jeonghwanko/onesub/blob/master/docs/ANDROID-BILLING-LAB.md)
+for environment variables, profiles and QA server requirements. Use a dedicated license tester
+and test card for Play. Ordinary payment methods can charge real money.
 
 MIT.

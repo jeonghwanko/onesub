@@ -5,6 +5,9 @@ product overview and quick start; package directories contain package-specific A
 
 ## Operate and Deploy
 
+Use [Android Billing Lab](ANDROID-BILLING-LAB.md) to test a separate Android catalog,
+restore purchases and check refund behavior before wiring the game.
+
 The [official site](https://onesub.oddbout.com/) includes [developer links](https://onesub.oddbout.com/docs/)
 and [setup requests](https://onesub.oddbout.com/setup/). See the [hosted API guide](HOSTED-API.md)
 for the read-only gateway. The deployment guides below cover self-hosting.

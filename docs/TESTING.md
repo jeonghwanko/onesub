@@ -1,5 +1,7 @@
 # Testing Guide
 
+For a standalone Android QA app, see [Android Billing Lab](ANDROID-BILLING-LAB.md).
+
 OneSub separates deterministic repository tests, local mock lifecycle testing, dashboard/Unity
 checks, and credentialed Apple/Google E2E tests. Use the lowest-cost layer that proves the change.
 
