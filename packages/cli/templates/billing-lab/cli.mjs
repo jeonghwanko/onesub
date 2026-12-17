@@ -114,7 +114,12 @@ async function setupPlay(args) {
   console.log('Checkout eligibility is separate. Code 4: check license tester, eligible region and account used to install.');
   console.log('USB installs may use the first Google account. For multiple accounts use a dedicated device or Play internal testing.');
   const path = 'billing-qa.json';
-  const existing = existsSync(path) ? validate(JSON.parse(readFileSync(path,'utf8'))) : null;
+  let existing = null;
+  try {
+    existing = validate(JSON.parse(readFileSync(path,'utf8')));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
   if (options.check && !existing) return;
   const config = await profile(pkg,items,existing,async prompt => {
     check(process.stdin.isTTY,'Run interactively to select grants or supply an existing Play profile');

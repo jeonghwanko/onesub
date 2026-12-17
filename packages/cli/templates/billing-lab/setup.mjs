@@ -1,5 +1,5 @@
 import { createPrivateKey, sign } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { check, validate } from './ledger.mjs';
 import { confirmPackage } from './play.mjs';
@@ -12,9 +12,17 @@ export async function accessToken(path, send = fetch) {
   check(typeof path === 'string' && isAbsolute(path),'Specify --key with an absolute service account JSON path');
   let email, key;
   try {
-    const stat = statSync(path);
-    if (!stat.isFile() || stat.size > 32768) throw new Error();
-    const data = JSON.parse(readFileSync(path,'utf8'));
+    const fd = openSync(path,'r');
+    let data;
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size > 32768) throw new Error();
+      const bytes = Buffer.alloc(stat.size);
+      try {
+        if (readSync(fd,bytes,0,bytes.length,0) !== bytes.length) throw new Error();
+        data = JSON.parse(bytes.toString());
+      } finally { bytes.fill(0); }
+    } finally { closeSync(fd); }
     if (data.type !== 'service_account' || data.token_uri !== endpoint ||
         typeof data.client_email !== 'string' || !/^[a-z0-9.-]+@[a-z0-9.-]+\.gserviceaccount\.com$/.test(data.client_email)) {
       throw new Error();
