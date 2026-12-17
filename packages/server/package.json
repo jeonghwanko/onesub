@@ -88,7 +88,7 @@
     }
   },
   "devDependencies": {
-    "@size-limit/file": "^14.1.0",
+    "@size-limit/file": "^14.3.0",
     "@types/express": "^5.0.6",
     "@types/ioredis-mock": "^8.2.8",
     "@types/node": "^20.19.43",
@@ -97,10 +97,10 @@
     "express": "^5.2.1",
     "ioredis": "^5.0.0",
     "ioredis-mock": "^8.9.0",
-    "pg": "^8.23.0",
+    "pg": "^8.23.1",
     "rollup": "^4.71.1",
     "rollup-plugin-dts": "^6.5.1",
-    "size-limit": "^14.1.0",
+    "size-limit": "^14.3.0",
     "tsup": "^9.0.0",
     "typescript": "^5.7.0"
   },
