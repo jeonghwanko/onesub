@@ -1,5 +1,11 @@
 # @onesub/cli
 
+## 0.3.0
+
+### Minor Changes
+
+- 931b8a0: Add key-based Play QA setup, active catalog discovery, USB launch and troubleshooting for unavailable products.
+
 ## 0.2.0
 
 ### Minor Changes
