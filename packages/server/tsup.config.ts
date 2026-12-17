@@ -1,4 +1,4 @@
-import { defineConfig } from 'tsup';
+import { defineConfig, type Options } from 'tsup';
 
 /**
  * Dual ESM + CJS build for @onesub/server.
@@ -12,10 +12,14 @@ import { defineConfig } from 'tsup';
  *
  * `external` lists every peer / optional peer so they're not bundled — the
  * user installs them once at the top level.
+ *
+ * The CJS bundle must not `require()` an ESM-only package: Node below 20.19 /
+ * 22.12 throws ERR_REQUIRE_ESM. So it inlines `@onesub/shared` (constants and
+ * pure helpers), and `jose` is loaded with `import()` (see src/jose.ts).
+ * `scripts/check-server-entry-points.mjs` checks this on the oldest Node.
  */
-export default defineConfig({
+const base: Options = {
   entry: ['src/index.ts'],
-  format: ['esm', 'cjs'],
   outDir: 'dist',
   // Type declarations are emitted by `tsc` (npm run build:types) — tsup's
   // .d.ts emission is faster but doesn't honor project-references.
@@ -28,7 +32,6 @@ export default defineConfig({
   minifyWhitespace: true,
   target: 'node20',
   external: [
-    '@onesub/shared',
     'express',
     'jose',
     'zod',
@@ -38,4 +41,9 @@ export default defineConfig({
     'bullmq',
     '@opentelemetry/api',
   ],
-});
+};
+
+export default defineConfig([
+  { ...base, format: ['esm'], external: [...base.external!, '@onesub/shared'] },
+  { ...base, format: ['cjs'], noExternal: ['@onesub/shared'] },
+]);

@@ -480,6 +480,7 @@ run it for you on startup.
 - [x] Security hardening (zod validation, body limits, signature verification)
 - [x] e2e lifecycle scenario test suite (multi-notification sequences)
 - [x] CLI scaffolding (`npx @onesub/cli init`)
+- [x] [Android Billing Lab](docs/ANDROID-BILLING-LAB.md) (`npx @onesub/cli qa init lab`)
 - [x] Apple Family Sharing (`FAMILY_SHARED` ownership mapping)
 - [x] Apple Promotional Offer server-side signing
 - [x] Google `oneTimeProductNotification` acknowledgement handling

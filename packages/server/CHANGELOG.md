@@ -1,5 +1,30 @@
 # @onesub/server
 
+## 0.29.1
+
+### Patch Changes
+
+- 2f5893a: Fix `@onesub/server` for CommonJS hosts. `require('@onesub/server')` no longer fails with `ERR_REQUIRE_ESM` on Node 20.0–20.18 and 22.0–22.11, and TypeScript projects that compile to CommonJS with `module: node16` no longer get TS1479.
+
+## 0.29.0
+
+### Minor Changes
+
+- 5889daf: Share a bounded PostgresPool across stores, streamline batched status reads and apply eligible Google status notifications atomically.
+- 5889daf: Distinguish duplicate purchase claims across instances and add opt-in durable Google Play acknowledgement and consumption for PostgreSQL and Redis. Apply the updated PostgreSQL schema before enabling the worker.
+- b2a7255: Add an optional per-tenant one-time purchase reversal callback with webhook retries.
+- c60e631: Add isolated tenant middleware with per-app server keys, roles, caches, queues and PostgreSQL row security. Preserve legacy deployments and provide a guarded migration.
+
+### Patch Changes
+
+- 2e56ddd: Point the package homepage to https://onesub.oddbout.com/.
+- 5889daf: Batch concurrent PostgreSQL subscription reads and remove the Redis owner preflight on subscription saves while preserving snapshot ordering and legacy records.
+- c60e631: Bind Google notifications to their configured package and push identity, recheck queued work, and serialize PostgreSQL schema initialization across replicas.
+- c60e631: Reduce webhook deduplication and decoding overhead. Validate Apple bundle ownership and Google refund types before recording delivery or applying queued refunds.
+- Updated dependencies [b2a7255]
+- Updated dependencies [2e56ddd]
+  - @onesub/shared@0.18.0
+
 ## 0.28.2
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@onesub/mcp-server",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "MCP server for onesub — AI tools for setting up in-app subscriptions in React Native / Expo apps",
   "type": "module",
   "bin": {
@@ -40,8 +40,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
-    "@onesub/providers": "^0.5.0",
-    "@onesub/shared": "0.17.0",
+    "@onesub/providers": "^0.5.1",
+    "@onesub/shared": "0.18.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {

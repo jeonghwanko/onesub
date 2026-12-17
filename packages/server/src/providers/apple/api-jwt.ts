@@ -2,8 +2,8 @@ import { scopedKey } from '../../tenant-context.js';
 /**
  * App Store Server API authentication: ES256 JWTs, cached and de-duplicated.
  */
-import { importPKCS8, SignJWT } from 'jose';
 import { getDefaultCache } from '../../cache.js';
+import { loadJose } from '../../jose.js';
 import type { AppleConfig } from './transaction.js';
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -51,6 +51,7 @@ export async function makeAppleApiJwt(config: AppleConfig): Promise<string> {
   if (inflight) return inflight;
 
   const promise = (async () => {
+    const { importPKCS8, SignJWT } = await loadJose();
     const key = await importPKCS8(privateKey, 'ES256');
     const issuedAt = Math.floor(Date.now() / 1000);
     const token = await new SignJWT({ bid: bundleId })

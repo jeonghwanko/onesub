@@ -204,7 +204,7 @@ async function validateServerRoutes() {
 async function validateCliCommands() {
   const source = await readFile(join(root, 'packages/cli/src/index.ts'), 'utf8');
   const docs = await readFile(join(root, 'packages/cli/README.md'), 'utf8');
-  const commandPattern = /^\s*onesub\s+(init|dev|--help)\b/gmu;
+  const commandPattern = /^\s*onesub\s+(init|dev|qa|--help)\b/gmu;
   const registered = [...source.matchAll(commandPattern)].map((match) => match[1]);
   const documented = [...docs.matchAll(commandPattern)].map((match) => match[1]);
   return compareSets('CLI commands', registered, documented);

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const REQUIRED_NODE = [20, 17, 0];
+const REQUIRED_NODE = [22, 19, 0];
 const REQUIRED_NPM = '11.6.2';
 
 function compareVersion(actual, required) {

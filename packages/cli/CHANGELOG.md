@@ -1,5 +1,39 @@
 # @onesub/cli
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [2f5893a]
+  - @onesub/server@0.29.1
+
+## 0.3.0
+
+### Minor Changes
+
+- 931b8a0: Add key-based Play QA setup, active catalog discovery, USB launch and troubleshooting for unavailable products.
+
+## 0.2.0
+
+### Minor Changes
+
+- 02c7ee4: Ship Android Billing Lab with the onesub qa commands for mock wallets, isolated Play test purchases, restoration and refund checks.
+
+### Patch Changes
+
+- 2e56ddd: Point the package homepage to https://onesub.oddbout.com/.
+- Updated dependencies [5889daf]
+- Updated dependencies [b2a7255]
+- Updated dependencies [5889daf]
+- Updated dependencies [2e56ddd]
+- Updated dependencies [b2a7255]
+- Updated dependencies [5889daf]
+- Updated dependencies [c60e631]
+- Updated dependencies [c60e631]
+- Updated dependencies [c60e631]
+  - @onesub/server@0.29.0
+  - @onesub/shared@0.18.0
+
 ## 0.1.52
 
 ### Patch Changes
