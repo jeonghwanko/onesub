@@ -1,0 +1,9 @@
+{
+  "applicationId": "org.example.billing.qa",
+  "mode": "mock",
+  "products": [
+    { "id": "energy", "type": "consumable", "amount": 150 },
+    { "id": "storage", "type": "non_consumable", "amount": 4 },
+    { "id": "premium", "type": "subscription", "basePlan": "monthly" }
+  ]
+}

@@ -23,6 +23,7 @@ const HELP = `onesub — scaffold and run a receipt-validation server locally
 Usage:
   onesub init [directory]   Create a new onesub project in <directory> (default: .)
   onesub dev [--port N]     Start a fully-mocked onesub server for local testing
+  onesub qa --help          Configure and run Android Billing Lab
   onesub --help             Show this help
 
 ── init ─────────────────────────────────────────────────────────────────
@@ -219,6 +220,18 @@ Ctrl+C to stop. State is in-memory — restarts clear everything.
 }
 
 async function main(): Promise<void> {
+  if (process.argv[2] === 'qa') {
+    const lab = await import(new URL('../templates/billing-lab/cli.mjs', import.meta.url).href);
+    try {
+      await lab.run(process.argv.slice(3));
+    } catch (error) {
+      // Provider errors and malformed JSON can contain credentials or purchase tokens.
+      console.error('Billing Lab:', error instanceof Error && error.constructor === Error && !('code' in error)
+        ? error.message : 'Check the QA profile, tool paths, credentials and session lock.');
+      process.exitCode = 1;
+    }
+    return;
+  }
   const { cmd, target, port } = parseArgs(process.argv);
   switch (cmd) {
     case 'help':
