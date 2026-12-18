@@ -16,7 +16,7 @@ service configuration and credentials out of Git, issues and deployment logs.
 
 ## Prepare a release
 
-Run from the repository root with Node.js 22.13+ in a clean checkout of the
+Run from the repository root with Node.js 22.19+ in a clean checkout of the
 approved commit. Confirm the SHA before packaging. The archive retains a
 top-level `site/` directory.
 
